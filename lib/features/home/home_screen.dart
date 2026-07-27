@@ -474,7 +474,7 @@ class _ThisMonth extends StatelessWidget {
               Flexible(child: _kv('Savings rate ', '${summary.savingsRatePct}%')),
               const SizedBox(width: 8),
               Flexible(
-                  child: _kv('Cash flow ', MoneyFormatter.withFlowSign(summary.cashFlow),
+                  child: _kv('Cash flow ', MoneyFormatter.withFlowSign(summary.cashFlow, hidden: hidden),
                       color: summary.cashFlow.minorUnits >= 0
                           ? AppColors.green
                           : AppColors.terracotta)),
