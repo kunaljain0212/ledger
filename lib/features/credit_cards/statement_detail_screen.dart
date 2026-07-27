@@ -30,9 +30,18 @@ class StatementDetailScreen extends ConsumerWidget {
             repo.statements.firstOrNull;
 
     if (statement == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
-        body: SafeArea(child: Column(children: [BackHeader(label: 'Statements')])),
+        body: SafeArea(
+          child: Column(children: [
+            const BackHeader(label: 'Statements'),
+            const SizedBox(height: 48),
+            Text('Statement not found', style: AppType.sans(15, weight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text('No statements have been generated yet.',
+                style: AppType.sans(12.5, color: AppColors.textTertiary)),
+          ]),
+        ),
       );
     }
 
@@ -56,7 +65,7 @@ class StatementDetailScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 40),
           children: [
-            const BackHeader(label: 'Statements', trailing: '···'),
+            const BackHeader(label: 'Statements'),
             const SizedBox(height: 14),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -78,15 +87,23 @@ class StatementDetailScreen extends ConsumerWidget {
               child: SurfaceCard(
                 padding: const EdgeInsets.all(16),
                 child: Column(children: [
-                  _line('Statement amount', MoneyFormatter.magnitude(statement.statement), AppColors.textPrimary),
+                  _line(
+                      'Statement amount',
+                      hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(statement.statement),
+                      AppColors.textPrimary),
                   const SizedBox(height: 11),
-                  _line('Paid', '− ${MoneyFormatter.magnitude(statement.paid)}', AppColors.green),
+                  _line(
+                      'Paid',
+                      hidden
+                          ? MoneyFormatter.hiddenMask
+                          : '− ${MoneyFormatter.magnitude(statement.paid)}',
+                      AppColors.green),
                   const SizedBox(height: 11),
                   const Divider(height: 1),
                   const SizedBox(height: 11),
                   Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                     Text('Remaining', style: AppType.sans(13.5, weight: FontWeight.w600)),
-                    Text(MoneyFormatter.magnitude(statement.remaining),
+                    Text(hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(statement.remaining),
                         style: AppType.sans(19, weight: FontWeight.w600, color: AppColors.terracotta, numeric: true)),
                   ]),
                   const SizedBox(height: 8),

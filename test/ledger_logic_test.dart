@@ -4,7 +4,9 @@ import 'package:ledger/data/ledger_repository.dart';
 import 'package:ledger/data/ledger_data.dart';
 import 'package:ledger/data/providers.dart';
 import 'package:ledger/domain/enums.dart';
+import 'package:ledger/domain/models/account.dart';
 import 'package:ledger/domain/models/ledger_transaction.dart';
+import 'package:ledger/domain/recurrence.dart';
 
 AccountRef _ref(String a, String s) => AccountRef(accountId: a, subAccountId: s);
 
@@ -119,6 +121,80 @@ void main() {
           month: DateTime(2026, 4), startMonth: DateTime(2026, 1));
       expect(empty.monthIncome.minorUnits, 0);
       expect(empty.monthSpending.minorUnits, 0);
+    });
+  });
+
+  group('net-worth signs & card utilisation', () {
+    LedgerData data({required int cardBalanceMinor, bool archiveBankSub = false}) =>
+        LedgerData(
+          accounts: const [
+            Account(id: 'bank', name: 'Bank', type: AccountType.bank),
+            Account(
+              id: 'card',
+              name: 'Card',
+              type: AccountType.creditCard,
+              card: CreditCardInfo(limitMinor: 10000000),
+            ),
+          ],
+          subAccounts: [
+            SubAccount(
+              id: 'sav',
+              accountId: 'bank',
+              name: 'Savings',
+              currentBalanceMinor: 5000000,
+              archived: archiveBankSub,
+            ),
+            SubAccount(
+              id: 'cardSub',
+              accountId: 'card',
+              name: 'Card',
+              currentBalanceMinor: cardBalanceMinor,
+            ),
+          ],
+          tags: const [],
+          transactions: const [],
+        );
+
+    test('card debt (negative balance) is a positive liability', () {
+      final repo = InMemoryLedgerRepository(data(cardBalanceMinor: -200000));
+      final s = NetWorthSummary.from(repo, month: DateTime(2026, 7));
+      expect(s.liabilities.minorUnits, 200000);
+      expect(s.netWorth.minorUnits, 5000000 - 200000);
+    });
+
+    test('a card in credit ADDS to net worth (never abs()ed into debt)', () {
+      final repo = InMemoryLedgerRepository(data(cardBalanceMinor: 150000));
+      final s = NetWorthSummary.from(repo, month: DateTime(2026, 7));
+      expect(s.liabilities.minorUnits, -150000); // negative liability
+      expect(s.netWorth.minorUnits, 5000000 + 150000);
+    });
+
+    test('utilisation counts real debt against the limit', () {
+      final repo = InMemoryLedgerRepository(data(cardBalanceMinor: -2500000));
+      final stats = Statistics.from(repo, month: DateTime(2026, 7));
+      expect(stats.cardUtilPct, 25);
+    });
+
+    test('utilisation clamps at 0 for a card in credit (never inflates)', () {
+      final repo = InMemoryLedgerRepository(data(cardBalanceMinor: 2500000));
+      final stats = Statistics.from(repo, month: DateTime(2026, 7));
+      expect(stats.cardUtilPct, 0);
+    });
+
+    test('archived sub-account balances still count in account totals', () {
+      final repo = InMemoryLedgerRepository(
+          data(cardBalanceMinor: 0, archiveBankSub: true));
+      expect(repo.accountBalance('bank').minorUnits, 5000000);
+      final s = NetWorthSummary.from(repo, month: DateTime(2026, 7));
+      expect(s.assets.minorUnits, 5000000);
+    });
+  });
+
+  group('currentMonth derivation', () {
+    test('is the first day of the recurrence-today month', () {
+      final today = recurrenceToday();
+      expect(currentMonth, DateTime(today.year, today.month));
+      expect(currentMonth.day, 1);
     });
   });
 

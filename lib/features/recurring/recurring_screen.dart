@@ -153,6 +153,12 @@ class _RuleCard extends StatelessWidget {
 
   Future<void> _act(BuildContext context, String action) async {
     final writer = ref.read(recurringWriterProvider);
+    // Everything except Edit writes to Firestore — surface a real failure
+    // instead of silently no-oping when signed out.
+    if (writer == null && action != 'Edit') {
+      _notSignedIn(context);
+      return;
+    }
     switch (action) {
       case 'Pause':
         await writer?.setState(rule.id, RecurringState.paused);
@@ -171,6 +177,15 @@ class _RuleCard extends StatelessWidget {
       default:
         break;
     }
+  }
+
+  static void _notSignedIn(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text("Not signed in — changes can't be saved.",
+          style: AppType.sans(13, color: AppColors.textOnInk)),
+      backgroundColor: AppColors.inkCard,
+      behavior: SnackBarBehavior.floating,
+    ));
   }
 
   /// Reassign a blocked rule to a live sub-account and resume it.
@@ -300,7 +315,11 @@ class _PausedRow extends StatelessWidget {
         radius: 15,
         padding: const EdgeInsets.all(13),
         child: Row(children: [
-          GlyphBadge(glyph: rule.title[0], tone: const [0xFFEDECE6, 0xFF6B6E66], size: 32, fontSize: 13),
+          GlyphBadge(
+              glyph: rule.title.isEmpty ? '•' : rule.title[0],
+              tone: const [0xFFEDECE6, 0xFF6B6E66],
+              size: 32,
+              fontSize: 13),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -310,7 +329,14 @@ class _PausedRow extends StatelessWidget {
             ]),
           ),
           GestureDetector(
-            onTap: () => ref.read(recurringWriterProvider)?.setState(rule.id, RecurringState.enabled),
+            onTap: () {
+              final writer = ref.read(recurringWriterProvider);
+              if (writer == null) {
+                _RuleCard._notSignedIn(context);
+                return;
+              }
+              writer.setState(rule.id, RecurringState.enabled);
+            },
             child: Text('Resume',
                 style: AppType.sans(12, weight: FontWeight.w600, color: AppColors.green)),
           ),
@@ -369,6 +395,10 @@ class _ReviewCard extends StatelessWidget {
   }
 
   Future<void> _dismiss(BuildContext context) async {
+    if (ref.read(recurringWriterProvider) == null) {
+      _snack(context, "Not signed in — can't skip yet.");
+      return;
+    }
     await _advance();
     if (context.mounted) _snack(context, 'Skipped ${rule.title}');
   }

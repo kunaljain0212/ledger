@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,7 +14,43 @@ import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../widgets/common.dart';
+import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
+
+/// Advanced filters chosen in the filter sheet. Null fields are inactive.
+class _TxnFilters {
+  const _TxnFilters({
+    this.range,
+    this.accountId,
+    this.tagId,
+    this.minMinor,
+    this.maxMinor,
+  });
+
+  final DateTimeRange? range;
+  final String? accountId;
+  final String? tagId;
+  final int? minMinor;
+  final int? maxMinor;
+
+  bool get isEmpty =>
+      range == null && accountId == null && tagId == null && minMinor == null && maxMinor == null;
+
+  _TxnFilters copyWith({
+    DateTimeRange? Function()? range,
+    String? Function()? accountId,
+    String? Function()? tagId,
+    int? Function()? minMinor,
+    int? Function()? maxMinor,
+  }) =>
+      _TxnFilters(
+        range: range == null ? this.range : range(),
+        accountId: accountId == null ? this.accountId : accountId(),
+        tagId: tagId == null ? this.tagId : tagId(),
+        minMinor: minMinor == null ? this.minMinor : minMinor(),
+        maxMinor: maxMinor == null ? this.maxMinor : maxMinor(),
+      );
+}
 
 /// Searchable, filterable ledger. The monthly header excludes transfers and
 /// adjustments from the in/out totals.
@@ -30,6 +67,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   bool _searching = false;
   String _query = '';
   bool _oldestFirst = false;
+  _TxnFilters _adv = const _TxnFilters();
   final _searchCtrl = TextEditingController();
 
   /// The loaded-count at which we last asked for an older page, so scrolling
@@ -60,14 +98,37 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         (t.amountMinor ~/ 100).toString().contains(q);
   }
 
+  /// Applies the advanced filter-sheet criteria.
+  bool _matchesAdvanced(LedgerTransaction t) {
+    final f = _adv;
+    if (f.range != null) {
+      final day = DateTime(t.date.year, t.date.month, t.date.day);
+      final start = DateTime(f.range!.start.year, f.range!.start.month, f.range!.start.day);
+      final end = DateTime(f.range!.end.year, f.range!.end.month, f.range!.end.day);
+      if (day.isBefore(start) || day.isAfter(end)) return false;
+    }
+    if (f.accountId != null &&
+        t.source?.accountId != f.accountId &&
+        t.destination?.accountId != f.accountId) {
+      return false;
+    }
+    if (f.tagId != null && t.tagId != f.tagId) return false;
+    if (f.minMinor != null && t.amountMinor < f.minMinor!) return false;
+    if (f.maxMinor != null && t.amountMinor > f.maxMinor!) return false;
+    return true;
+  }
+
+  /// Label for a day group; the year is appended when it isn't the current one
+  /// so "5 Mar 2025" and "5 Mar 2026" stay distinguishable.
   String _dayLabel(DateTime d) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final n = DateTime.now();
     final now = DateTime(n.year, n.month, n.day);
     final diff = now.difference(DateTime(d.year, d.month, d.day)).inDays;
+    final year = d.year == n.year ? '' : ' ${d.year}';
     if (diff == 0) return 'Today · ${d.day} ${months[d.month - 1]}';
     if (diff == 1) return 'Yesterday · ${d.day} ${months[d.month - 1]}';
-    return '${d.day} ${months[d.month - 1]}';
+    return '${d.day} ${months[d.month - 1]}$year';
   }
 
   /// Loads the next page of older transactions when the list nears its end.
@@ -81,25 +142,67 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     return false;
   }
 
-  Future<void> _pickSort() async {
-    final oldest = await showModalBottomSheet<bool>(
+  Future<void> _openFilterSheet(LedgerRepository repo) async {
+    final result = await showModalBottomSheet<(_TxnFilters, bool)>(
       context: context,
       backgroundColor: AppColors.canvas,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.sheet))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(Insets.xl, 16, Insets.xl, 24),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Sort by', style: AppType.sans(16, weight: FontWeight.w600)),
-            const SizedBox(height: 12),
-            _SortOption(label: 'Newest first', selected: !_oldestFirst, onTap: () => Navigator.pop(ctx, false)),
-            _SortOption(label: 'Oldest first', selected: _oldestFirst, onTap: () => Navigator.pop(ctx, true)),
-          ]),
-        ),
+      builder: (ctx) => _FilterSheet(
+        initial: _adv,
+        oldestFirst: _oldestFirst,
+        repo: repo,
       ),
     );
-    if (oldest != null) setState(() => _oldestFirst = oldest);
+    if (result != null) {
+      setState(() {
+        _adv = result.$1;
+        _oldestFirst = result.$2;
+      });
+    }
+  }
+
+  /// Removable chips describing the active advanced filters.
+  List<Widget> _activeFilterChips(LedgerRepository repo) {
+    if (_adv.isEmpty) return const [];
+    final chips = <Widget>[];
+    void chip(String label, VoidCallback onRemove) {
+      chips.add(_RemovableChip(label: label, onRemove: onRemove));
+    }
+
+    if (_adv.range != null) {
+      chip(
+          '${_dayLabel(_adv.range!.start)} – ${_dayLabel(_adv.range!.end)}',
+          () => setState(() => _adv = _adv.copyWith(range: () => null)));
+    }
+    if (_adv.accountId != null) {
+      chip(repo.accountById(_adv.accountId!)?.name ?? 'Account',
+          () => setState(() => _adv = _adv.copyWith(accountId: () => null)));
+    }
+    if (_adv.tagId != null) {
+      chip(repo.tagById(_adv.tagId!)?.name ?? 'Tag',
+          () => setState(() => _adv = _adv.copyWith(tagId: () => null)));
+    }
+    if (_adv.minMinor != null) {
+      chip('≥ ${MoneyFormatter.magnitude(Money(_adv.minMinor!))}',
+          () => setState(() => _adv = _adv.copyWith(minMinor: () => null)));
+    }
+    if (_adv.maxMinor != null) {
+      chip('≤ ${MoneyFormatter.magnitude(Money(_adv.maxMinor!))}',
+          () => setState(() => _adv = _adv.copyWith(maxMinor: () => null)));
+    }
+    chips.add(GestureDetector(
+      onTap: () => setState(() => _adv = const _TxnFilters()),
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        child: Text('Reset',
+            style: AppType.sans(11.5, weight: FontWeight.w600, color: AppColors.terracotta)),
+      ),
+    ));
+    return chips;
   }
 
   @override
@@ -108,14 +211,19 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final hidden = ref.watch(hiddenBalanceProvider);
     final all = [
       for (final t in repo.transactions)
-        if (_matchesKind(t) && _matchesQuery(t, repo.tagById(t.tagId)?.name)) t,
+        if (_matchesKind(t) &&
+            _matchesQuery(t, repo.tagById(t.tagId)?.name) &&
+            _matchesAdvanced(t))
+          t,
     ];
     final txns = _oldestFirst ? all.reversed.toList() : all;
 
-    // Group by day, preserving date order.
-    final groups = <String, List<LedgerTransaction>>{};
+    // Group by actual calendar date, preserving date order.
+    final groups = <DateTime, List<LedgerTransaction>>{};
     for (final t in txns) {
-      groups.putIfAbsent(_dayLabel(t.date), () => []).add(t);
+      groups
+          .putIfAbsent(DateTime(t.date.year, t.date.month, t.date.day), () => [])
+          .add(t);
     }
 
     // Header in/out totals (analytics: exclude transfers & adjustments;
@@ -149,7 +257,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                             }
                           })),
                   const SizedBox(width: 8),
-                  _SquareIcon(icon: Icons.tune, dark: true, onTap: _pickSort),
+                  _SquareIcon(icon: Icons.tune, dark: true, onTap: () => _openFilterSheet(repo)),
                 ]),
                 if (_searching) ...[
                   const SizedBox(height: 11),
@@ -170,6 +278,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                         onTap: () => setState(() => _filter = _filters[i])),
                   ),
                 ),
+                if (!_adv.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, runSpacing: 6, children: _activeFilterChips(repo)),
+                ],
                 const SizedBox(height: 14),
                 _SummaryBar(
                     count: txns.length,
@@ -186,15 +298,26 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 child: SurfaceCard(
                   padding: const EdgeInsets.all(20),
                   child: Center(
-                      child: Text(
-                          _query.isNotEmpty ? 'No transactions match your search.' : 'No transactions yet.',
-                          style: AppType.sans(12.5, color: AppColors.textTertiary))),
+                      child: !repo.loaded
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6),
+                              child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: AppColors.green)),
+                            )
+                          : Text(
+                              _query.isNotEmpty || !_adv.isEmpty
+                                  ? 'No transactions match your filters.'
+                                  : 'No transactions yet.',
+                              style: AppType.sans(12.5, color: AppColors.textTertiary))),
                 ),
               ),
             for (final entry in groups.entries) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(Insets.xl, 0, Insets.xl, 8),
-                child: _DayHeader(label: entry.key, txns: entry.value, hidden: hidden),
+                child: _DayHeader(label: _dayLabel(entry.key), txns: entry.value, hidden: hidden),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -244,14 +367,11 @@ class _SummaryBar extends StatelessWidget {
   final bool hasMore;
   final bool hidden;
 
-  static const _months = [
-    'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
-    'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'
-  ];
-
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    // A net refund month means "out" is actually an inflow — show it signed
+    // instead of forcing a minus in front of the magnitude.
+    final out = Money(-spending.minorUnits, currency: spending.currency);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
       decoration: BoxDecoration(
@@ -259,7 +379,7 @@ class _SummaryBar extends StatelessWidget {
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${_months[now.month - 1]} ${now.year} · SHOWN',
+            Text('SHOWN TRANSACTIONS',
                 style: AppType.sans(10.5,
                     weight: FontWeight.w500,
                     color: AppColors.textOnInk.withValues(alpha: .55),
@@ -273,8 +393,11 @@ class _SummaryBar extends StatelessWidget {
           Text('${MoneyFormatter.withFlowSign(income, hidden: hidden)} in',
               style: AppType.sans(12, weight: FontWeight.w500, color: AppColors.greenOnInk, numeric: true)),
           const SizedBox(height: 2),
-          Text('−${MoneyFormatter.magnitude(spending)} out',
-              style: AppType.sans(12, weight: FontWeight.w500, color: AppColors.terracottaOnInk, numeric: true)),
+          Text('${MoneyFormatter.withFlowSign(out, hidden: hidden)} out',
+              style: AppType.sans(12,
+                  weight: FontWeight.w500,
+                  color: out.isPositive ? AppColors.greenOnInk : AppColors.terracottaOnInk,
+                  numeric: true)),
         ]),
       ]),
     );
@@ -302,7 +425,10 @@ class _DayHeader extends StatelessWidget {
               style: AppType.sans(11,
                   weight: FontWeight.w600, color: AppColors.textTertiary, letterSpacing: .4)),
         ),
-        Text(out > 0 ? '−${MoneyFormatter.magnitude(Money(out))}' : '—',
+        Text(
+            out > 0
+                ? (hidden ? MoneyFormatter.hiddenMask : '−${MoneyFormatter.magnitude(Money(out))}')
+                : '—',
             style: AppType.sans(11, weight: FontWeight.w500, color: AppColors.textTertiary, numeric: true)),
       ],
     );
@@ -385,6 +511,310 @@ class _SearchBar extends StatelessWidget {
               hintText: 'Search title, tag, account or amount',
               hintStyle: AppType.sans(13, color: AppColors.textQuaternary),
             ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Small removable chip describing one active advanced filter.
+class _RemovableChip extends StatelessWidget {
+  const _RemovableChip({required this.label, required this.onRemove});
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onRemove,
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: AppColors.inkCard,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(label,
+              style: AppType.sans(11.5, weight: FontWeight.w500, color: AppColors.textOnInk)),
+          const SizedBox(width: 5),
+          Icon(Icons.close, size: 12, color: AppColors.textOnInk.withValues(alpha: .7)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Bottom sheet with sort order + advanced filters. Pops
+/// `(_TxnFilters, oldestFirst)` on Apply, or null when dismissed.
+class _FilterSheet extends StatefulWidget {
+  const _FilterSheet({required this.initial, required this.oldestFirst, required this.repo});
+  final _TxnFilters initial;
+  final bool oldestFirst;
+  final LedgerRepository repo;
+
+  @override
+  State<_FilterSheet> createState() => _FilterSheetState();
+}
+
+class _FilterSheetState extends State<_FilterSheet> {
+  late DateTimeRange? _range = widget.initial.range;
+  late String? _accountId = widget.initial.accountId;
+  late String? _tagId = widget.initial.tagId;
+  late bool _oldestFirst = widget.oldestFirst;
+  late final TextEditingController _minCtrl = TextEditingController(
+      text: widget.initial.minMinor == null ? '' : '${widget.initial.minMinor! ~/ 100}');
+  late final TextEditingController _maxCtrl = TextEditingController(
+      text: widget.initial.maxMinor == null ? '' : '${widget.initial.maxMinor! ~/ 100}');
+
+  @override
+  void dispose() {
+    _minCtrl.dispose();
+    _maxCtrl.dispose();
+    super.dispose();
+  }
+
+  static String _d(DateTime d) {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${m[d.month - 1]} ${d.year}';
+  }
+
+  Future<void> _pickRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(now.year + 1, 12, 31),
+      initialDateRange: _range,
+    );
+    if (picked != null) setState(() => _range = picked);
+  }
+
+  Future<void> _pickAccount() async {
+    final picked = await showPickerSheet(
+      context,
+      title: 'Filter by account',
+      searchHint: 'Search accounts',
+      items: [
+        for (final a in widget.repo.accounts)
+          PickerItem(
+              id: a.id,
+              label: a.name,
+              meta: a.type.label,
+              glyph: a.initial,
+              tone: a.colorTone),
+      ],
+      selectedId: _accountId,
+    );
+    if (picked != null) setState(() => _accountId = picked);
+  }
+
+  Future<void> _pickTag() async {
+    final picked = await showPickerSheet(
+      context,
+      title: 'Filter by tag',
+      searchHint: 'Search tags',
+      items: [
+        for (final t in widget.repo.tags)
+          PickerItem(id: t.id, label: t.name, glyph: t.glyph, tone: t.colorTone),
+      ],
+      selectedId: _tagId,
+    );
+    if (picked != null) setState(() => _tagId = picked);
+  }
+
+  void _apply() {
+    final min = int.tryParse(_minCtrl.text.trim());
+    final max = int.tryParse(_maxCtrl.text.trim());
+    Navigator.pop(context, (
+      _TxnFilters(
+        range: _range,
+        accountId: _accountId,
+        tagId: _tagId,
+        minMinor: min == null ? null : min * 100,
+        maxMinor: max == null ? null : max * 100,
+      ),
+      _oldestFirst,
+    ));
+  }
+
+  void _reset() {
+    setState(() {
+      _range = null;
+      _accountId = null;
+      _tagId = null;
+      _minCtrl.clear();
+      _maxCtrl.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = widget.repo;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Insets.xl, 16, Insets.xl, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                      child: Text('Filter & sort', style: AppType.sans(16, weight: FontWeight.w600))),
+                  GestureDetector(
+                    onTap: _reset,
+                    child: Text('Reset',
+                        style: AppType.sans(13, weight: FontWeight.w600, color: AppColors.terracotta)),
+                  ),
+                ]),
+                const SizedBox(height: 10),
+                Text('SORT', style: AppType.overline),
+                _SortOption(
+                    label: 'Newest first',
+                    selected: !_oldestFirst,
+                    onTap: () => setState(() => _oldestFirst = false)),
+                _SortOption(
+                    label: 'Oldest first',
+                    selected: _oldestFirst,
+                    onTap: () => setState(() => _oldestFirst = true)),
+                const SizedBox(height: 8),
+                Text('FILTERS', style: AppType.overline),
+                const SizedBox(height: 8),
+                _PickRow(
+                  label: 'Date range',
+                  value: _range == null ? null : '${_d(_range!.start)} – ${_d(_range!.end)}',
+                  placeholder: 'Any dates',
+                  onTap: _pickRange,
+                  onClear: _range == null ? null : () => setState(() => _range = null),
+                ),
+                const SizedBox(height: 8),
+                _PickRow(
+                  label: 'Account',
+                  value: _accountId == null ? null : repo.accountById(_accountId!)?.name,
+                  placeholder: 'Any account',
+                  onTap: _pickAccount,
+                  onClear: _accountId == null ? null : () => setState(() => _accountId = null),
+                ),
+                const SizedBox(height: 8),
+                _PickRow(
+                  label: 'Tag',
+                  value: _tagId == null ? null : repo.tagById(_tagId!)?.name,
+                  placeholder: 'Any tag',
+                  onTap: _pickTag,
+                  onClear: _tagId == null ? null : () => setState(() => _tagId = null),
+                ),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: _AmountField(label: 'Min amount (₹)', controller: _minCtrl)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _AmountField(label: 'Max amount (₹)', controller: _maxCtrl)),
+                ]),
+                const SizedBox(height: 16),
+                GestureDetector(
+                  onTap: _apply,
+                  child: Container(
+                    height: 46,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: AppColors.inkCard,
+                        borderRadius: BorderRadius.circular(Radii.button)),
+                    child: Text('Apply',
+                        style: AppType.sans(13.5,
+                            weight: FontWeight.w600, color: AppColors.textOnInk)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One tappable filter row with an optional clear affordance.
+class _PickRow extends StatelessWidget {
+  const _PickRow(
+      {required this.label,
+      required this.value,
+      required this.placeholder,
+      required this.onTap,
+      this.onClear});
+  final String label;
+  final String? value;
+  final String placeholder;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(Radii.field),
+          border: Border.all(color: AppColors.hairline),
+        ),
+        child: Row(children: [
+          SizedBox(
+              width: 88,
+              child: Text(label, style: AppType.sans(11, color: AppColors.textTertiary))),
+          Expanded(
+            child: Text(value ?? placeholder,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.sans(13,
+                    weight: FontWeight.w500,
+                    color: value == null ? AppColors.textQuaternary : AppColors.textPrimary)),
+          ),
+          if (onClear != null)
+            GestureDetector(
+              onTap: onClear,
+              child: const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Icon(Icons.close, size: 15, color: AppColors.textQuaternary),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _AmountField extends StatelessWidget {
+  const _AmountField({required this.label, required this.controller});
+  final String label;
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(Radii.field),
+        border: Border.all(color: AppColors.hairline),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: AppType.sans(10.5, color: AppColors.textTertiary)),
+        TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          style: AppType.sans(13.5, weight: FontWeight.w600, numeric: true),
+          cursorColor: AppColors.green,
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.only(top: 3, bottom: 3),
+            border: InputBorder.none,
+            hintText: 'Any',
+            hintStyle: AppType.sans(13.5, color: AppColors.textQuaternary),
           ),
         ),
       ]),

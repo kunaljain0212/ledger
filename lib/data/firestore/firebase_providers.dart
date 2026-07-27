@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/firebase/firebase_bootstrap.dart';
+import '../../domain/models/account.dart';
+import '../../domain/models/card_statement.dart';
+import '../../domain/models/ledger_transaction.dart';
 import '../../domain/recurrence.dart';
 import '../../features/auth/auth_service.dart';
 import '../app_settings.dart';
@@ -195,16 +198,78 @@ Future<StatementCatchupReport> runStatementCatchup(Ref ref, {DateTime? now}) asy
 
   final data = ref.read(ledgerDataProvider);
   final cards = data.accounts.where((a) => a.isCard && !a.archived).toList();
+  final today = recurrenceToday(now);
+
+  // The UI snapshot only holds a recent window of transactions (paged), which
+  // would silently understate older cycles' statement amounts. Query the full
+  // date range the uncovered cycles need directly from Firestore instead.
+  final cycleTransactions = cards.isEmpty
+      ? const <LedgerTransaction>[]
+      : await _statementCycleTransactions(refs, cards, data.statements, today);
 
   final gateway = FirestoreStatementCatchupGateway(refs, writer);
   final report = await StatementCatchupService(gateway).run(
     cards: cards,
     allStatements: data.statements,
-    allTransactions: data.transactions,
-    today: recurrenceToday(now),
+    allTransactions: cycleTransactions,
+    today: today,
   );
   if (kDebugMode) {
     debugPrint('[Ledger] statement catch-up: $report');
   }
   return report;
+}
+
+/// Fetches every (non-deleted) transaction the statement planner could need,
+/// via a single Firestore date-range query rather than the UI's 200-row window.
+///
+/// Lower bound: the earliest uncovered day across all cards — for a card with
+/// prior statements that is the day after its latest `periodEnd`; a card with
+/// no statements needs history back to its first transaction, so the user's
+/// earliest transaction date is used as the floor (one `limit(1)` query).
+/// Firestore cannot filter by card server-side (source/destination is an OR),
+/// so per-card scoping stays in the planner; dates are offset-less local ISO
+/// strings, which order lexicographically.
+Future<List<LedgerTransaction>> _statementCycleTransactions(
+  FirestoreRefs refs,
+  List<Account> cards,
+  List<CardStatement> statements,
+  DateTime today,
+) async {
+  DateTime? lowerBound;
+  var needEarliest = false;
+  for (final card in cards) {
+    DateTime? covered;
+    for (final s in statements) {
+      if (s.cardAccountId != card.id) continue;
+      final pe = DateTime(s.periodEnd.year, s.periodEnd.month, s.periodEnd.day);
+      if (covered == null || pe.isAfter(covered)) covered = pe;
+    }
+    if (covered == null) {
+      needEarliest = true;
+      continue;
+    }
+    final start = DateTime(covered.year, covered.month, covered.day + 1);
+    if (lowerBound == null || start.isBefore(lowerBound)) lowerBound = start;
+  }
+  if (needEarliest) {
+    final first = await refs.transactions.orderBy('date').limit(1).get();
+    if (first.docs.isNotEmpty) {
+      final d = DateTime.parse(first.docs.first.data()['date'] as String);
+      final day = DateTime(d.year, d.month, d.day);
+      if (lowerBound == null || day.isBefore(lowerBound)) lowerBound = day;
+    }
+  }
+  if (lowerBound == null) return const [];
+
+  // Upper bound: cycles can only close on or before today, so future-dated
+  // entries are irrelevant. Exclusive bound = start of tomorrow.
+  final upper = DateTime(today.year, today.month, today.day + 1);
+  final snap = await refs.transactions
+      .where('date', isGreaterThanOrEqualTo: lowerBound.toIso8601String())
+      .where('date', isLessThan: upper.toIso8601String())
+      .get();
+  return [
+    for (final doc in snap.docs) LedgerTransaction.fromMap(doc.id, doc.data()),
+  ].where((t) => !t.deleted).toList();
 }

@@ -101,7 +101,11 @@ class InMemoryLedgerRepository implements LedgerRepository {
 
   @override
   Money accountBalance(String accountId) {
-    final subs = subsOf(accountId);
+    // Includes archived sub-accounts deliberately: archiving hides a sub from
+    // pickers/lists but its money is still real, so dropping it here would
+    // silently understate account totals and net worth (ledger integrity).
+    final subs =
+        _data.subAccounts.where((s) => s.accountId == accountId).toList();
     if (subs.isEmpty) return Money.zeroINR;
     var total = 0;
     final currency = subs.first.currency;
@@ -178,7 +182,10 @@ class NetWorthSummary {
       if (!a.includeInNetWorth) continue;
       final bal = repo.accountBalance(a.id).minorUnits;
       if (a.isLiability) {
-        liab += bal.abs();
+        // A liability's stored balance is negative when money is owed. Negate
+        // (never abs) so a card in credit — positive balance — contributes a
+        // *negative* liability, i.e. adds to net worth instead of subtracting.
+        liab += -bal;
       } else {
         assets += bal;
       }
@@ -337,7 +344,11 @@ class Statistics {
     var cardOutstanding = 0, cardLimit = 0;
     for (final a in repo.accounts) {
       if (!a.isCard) continue;
-      cardOutstanding += repo.accountBalance(a.id).minorUnits.abs();
+      // Outstanding = −balance (card debt is stored negative). A card in
+      // credit (positive balance) owes nothing — clamp at 0, never abs(),
+      // so it can't inflate utilisation.
+      final outstanding = -repo.accountBalance(a.id).minorUnits;
+      cardOutstanding += outstanding > 0 ? outstanding : 0;
       cardLimit += a.card?.limitMinor ?? 0;
     }
     final util = cardLimit == 0 ? 0 : (cardOutstanding / cardLimit * 100).round();

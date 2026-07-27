@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/money/money.dart';
@@ -31,6 +32,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final _nameController = TextEditingController();
   final _subController = TextEditingController(text: 'Savings');
   final _balanceController = TextEditingController();
+  final _limitController = TextEditingController();
+  final _stmtDayController = TextEditingController();
+  final _dueDayController = TextEditingController();
 
   static const _types = [
     (AccountType.bank, 'Bank', 'Savings, FD, salary', AppTone.bank),
@@ -44,33 +48,65 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     _nameController.dispose();
     _subController.dispose();
     _balanceController.dispose();
+    _limitController.dispose();
+    _stmtDayController.dispose();
+    _dueDayController.dispose();
     super.dispose();
   }
 
   int get _balanceRupees => int.tryParse(_balanceController.text.trim()) ?? 0;
   bool get _canSave => _nameController.text.trim().isNotEmpty && !_saving;
+  bool get _isCard => _types[_selectedType].$1 == AccountType.creditCard;
+
+  /// Parses a day-of-month field; only 1–31 is accepted.
+  int? _day(TextEditingController c) {
+    final v = int.tryParse(c.text.trim());
+    return (v != null && v >= 1 && v <= 31) ? v : null;
+  }
 
   Future<void> _save() async {
     final writer = ref.read(accountWriterProvider);
+    if (writer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Not signed in — the account was not saved.')),
+      );
+      return;
+    }
     final type = _types[_selectedType].$1;
     final tone = _types[_selectedType].$4;
+
+    // Credit-card details are optional, but when given they power statements,
+    // due-date reminders and utilisation.
+    CreditCardInfo? cardInfo;
+    if (_isCard) {
+      final limit = int.tryParse(_limitController.text.trim());
+      final stmtDay = _day(_stmtDayController);
+      final dueDay = _day(_dueDayController);
+      if (limit != null || stmtDay != null || dueDay != null) {
+        cardInfo = CreditCardInfo(
+          limitMinor: Money.fromMajor(limit ?? 0).minorUnits,
+          statementDay: stmtDay,
+          dueDay: dueDay,
+        );
+      }
+    }
+
     final account = Account(
       id: '',
       name: _nameController.text.trim(),
       type: type,
       colorTone: tone,
       includeInNetWorth: true,
+      card: cardInfo,
     );
 
     setState(() => _saving = true);
     try {
-      if (writer != null) {
-        await writer.createWithFirstSub(
-          account: account,
-          subName: _subController.text.trim().isEmpty ? 'Main' : _subController.text.trim(),
-          openingBalanceMinor: Money.fromMajor(_balanceRupees).minorUnits,
-        );
-      }
+      await writer.createWithFirstSub(
+        account: account,
+        subName: _subController.text.trim().isEmpty ? 'Main' : _subController.text.trim(),
+        openingBalanceMinor: Money.fromMajor(_balanceRupees).minorUnits,
+      );
       widget.onDone();
     } catch (_) {
       if (mounted) {
@@ -95,18 +131,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
             child: Row(children: [
-              Row(children: [
-                for (var i = 0; i < 4; i++)
-                  Container(
-                    margin: const EdgeInsets.only(right: 5),
-                    width: 22,
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: i < 2 ? AppColors.green : AppColors.hairlineStrong,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-              ]),
+              // Single-step flow — no multi-step progress indicator.
               const Spacer(),
               GestureDetector(
                 onTap: widget.onDone,
@@ -186,6 +211,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               child: TextField(
                                 controller: _balanceController,
                                 keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                 onChanged: (_) => setState(() {}),
                                 textAlign: TextAlign.right,
                                 style: AppType.sans(14, weight: FontWeight.w600, numeric: true),
@@ -203,6 +229,31 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     ),
                   ]),
                 ),
+                if (_isCard) ...[
+                  const SizedBox(height: 12),
+                  Text('CARD DETAILS · OPTIONAL', style: AppType.overline),
+                  const SizedBox(height: 8),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(Radii.card),
+                      border: Border.all(color: AppColors.hairline),
+                    ),
+                    child: Column(children: [
+                      _fieldRow('Credit limit (₹)', _limitController, 'e.g. 200000',
+                          digits: true),
+                      _fieldRow('Statement day (1–31)', _stmtDayController, 'e.g. 18',
+                          digits: true, maxLength: 2),
+                      _fieldRow('Payment due day (1–31)', _dueDayController, 'e.g. 5',
+                          digits: true, maxLength: 2),
+                    ]),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'These power statements, due-date reminders and utilisation. You can add or change them later from Edit card.',
+                    style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Text(
                   'Total $balanceStr · balances are entered by you. You can correct them any time — corrections are not counted as income.',
@@ -239,7 +290,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _fieldRow(String label, TextEditingController controller, String hint,
-          {ValueChanged<String>? onChanged}) =>
+          {ValueChanged<String>? onChanged, bool digits = false, int? maxLength}) =>
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline))),
@@ -248,6 +299,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           TextField(
             controller: controller,
             onChanged: onChanged,
+            keyboardType: digits ? TextInputType.number : TextInputType.text,
+            inputFormatters: [
+              if (digits) FilteringTextInputFormatter.digitsOnly,
+              if (maxLength != null) LengthLimitingTextInputFormatter(maxLength),
+            ],
             style: AppType.sans(14, weight: FontWeight.w500),
             cursorColor: AppColors.green,
             decoration: InputDecoration(

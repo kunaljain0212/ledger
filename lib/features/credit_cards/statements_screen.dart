@@ -21,6 +21,7 @@ class StatementsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.watch(ledgerRepositoryProvider);
+    final hidden = ref.watch(hiddenBalanceProvider);
     final card = cardAccountId != null
         ? repo.accountById(cardAccountId!)
         : repo.accounts.where((a) => a.isCard).firstOrNull;
@@ -69,13 +70,13 @@ class StatementsScreen extends ConsumerWidget {
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text(_period(s), style: AppType.sans(13.5, weight: FontWeight.w600)),
                             const SizedBox(height: 3),
-                            Text(_meta(s),
+                            Text(_meta(s, hidden),
                                 maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.rowMeta),
                           ]),
                         ),
                         const SizedBox(width: 10),
                         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                          Text(MoneyFormatter.magnitude(s.statement),
+                          Text(hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(s.statement),
                               style: AppType.sans(15, weight: FontWeight.w600, numeric: true)),
                           const SizedBox(height: 5),
                           _chip(s.status()),
@@ -92,11 +93,12 @@ class StatementsScreen extends ConsumerWidget {
   }
 
   String _period(CardStatement s) => '${_d(s.periodStart)} – ${_d(s.periodEnd)}';
-  String _meta(CardStatement s) {
+  String _meta(CardStatement s, bool hidden) {
     final status = s.status();
     if (status == StatementStatus.paid) return 'Paid';
     if (status == StatementStatus.partiallyPaid) {
-      return 'Due ${s.dueDate != null ? _d(s.dueDate!) : ''} · ${MoneyFormatter.magnitude(s.remaining)} remaining';
+      final remaining = hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(s.remaining);
+      return 'Due ${s.dueDate != null ? _d(s.dueDate!) : ''} · $remaining remaining';
     }
     return s.dueDate != null ? 'Due ${_d(s.dueDate!)}' : 'No due date';
   }

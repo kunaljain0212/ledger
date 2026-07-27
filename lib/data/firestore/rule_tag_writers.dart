@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
+import '../../domain/recurrence.dart' as recur;
 import '../../domain/models/recurring_rule.dart';
 import '../../domain/models/tag.dart';
 import 'firestore_refs.dart';
@@ -17,13 +18,19 @@ class RecurringWriter {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-  /// Advances the rule's next occurrence by one interval (month-end aware).
+  /// Skips the rule's next occurrence by marking it as generated (advancing
+  /// `lastGeneratedAt` to the skipped date, exactly like [markGenerated]) and
+  /// stepping `nextOccurrence` by the rule's actual interval. Advancing only
+  /// `nextOccurrence` would be a no-op for rules that have generated before,
+  /// because the catch-up planner seeds from `lastGeneratedAt` when set.
   Future<void> skipNext(RecurringRule rule) {
-    final next = _advance(rule.nextOccurrence, rule.anchorDay);
-    return refs.recurringRules.doc(rule.id).set({
-      'nextOccurrence': next.toIso8601String(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    final skipped = recur.dateOnly(rule.nextOccurrence);
+    final next = recur.nextOccurrence(skipped, rule.interval, rule.anchorDay);
+    return markGenerated(
+      rule.id,
+      lastGeneratedAt: skipped,
+      nextOccurrence: next,
+    );
   }
 
   /// Records a catch-up generation run: advances the rule's watermark
@@ -72,13 +79,6 @@ class RecurringWriter {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-  /// Monthly advance with last-valid-day fallback for the 29th–31st.
-  static DateTime _advance(DateTime from, int anchorDay) {
-    final y = from.month == 12 ? from.year + 1 : from.year;
-    final m = from.month == 12 ? 1 : from.month + 1;
-    final lastDay = DateTime(y, m + 1, 0).day;
-    return DateTime(y, m, anchorDay > lastDay ? lastDay : anchorDay);
-  }
 }
 
 /// Persists tag create/edit/archive/delete/reorder.

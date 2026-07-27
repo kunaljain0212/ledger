@@ -23,6 +23,15 @@ class TagsScreen extends ConsumerStatefulWidget {
 class _TagsScreenState extends ConsumerState<TagsScreen> {
   bool _reordering = false;
 
+  void _notSignedIn() {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text("Not signed in — changes can't be saved.",
+          style: AppType.sans(13, color: AppColors.textOnInk)),
+      backgroundColor: AppColors.inkCard,
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
   Future<void> _create(BuildContext context, WidgetRef ref) async {
     final controller = TextEditingController();
     final name = await showDialog<String>(
@@ -46,8 +55,12 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
     );
     if (name == null || name.isEmpty) return;
     final writer = ref.read(tagWriterProvider);
+    if (writer == null) {
+      _notSignedIn();
+      return;
+    }
     final tags = ref.read(ledgerRepositoryProvider).tags;
-    await writer?.create(Tag(
+    await writer.create(Tag(
       id: '',
       name: name,
       icon: name[0].toUpperCase(),
@@ -86,7 +99,12 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
         ]),
       ),
     );
+    if (action == null) return;
     final writer = ref.read(tagWriterProvider);
+    if (writer == null && action != 'rename') {
+      _notSignedIn();
+      return;
+    }
     if (action == 'archive') await writer?.archive(tag.id);
     if (action == 'delete') await writer?.delete(tag.id);
     if (action == 'rename' && context.mounted) await _rename(context, ref, tag);
@@ -114,15 +132,25 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
       ),
     );
     if (name == null || name.isEmpty || name == tag.name) return;
-    await ref.read(tagWriterProvider)?.rename(tag, name);
+    final writer = ref.read(tagWriterProvider);
+    if (writer == null) {
+      _notSignedIn();
+      return;
+    }
+    await writer.rename(tag, name);
   }
 
   Future<void> _onReorder(List<Tag> tags, int oldIndex, int newIndex) async {
+    final writer = ref.read(tagWriterProvider);
+    if (writer == null) {
+      _notSignedIn();
+      return;
+    }
     final reordered = [...tags];
     if (newIndex > oldIndex) newIndex -= 1;
     final moved = reordered.removeAt(oldIndex);
     reordered.insert(newIndex, moved);
-    await ref.read(tagWriterProvider)?.reorder(reordered);
+    await writer.reorder(reordered);
   }
 
   @override
@@ -234,7 +262,7 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
                     border: Border.all(color: AppColors.amber.withValues(alpha: .2)),
                   ),
                   child: Text(
-                    'Deleting a tag that is in use asks you to reassign its transactions or archive the tag instead. Archived tags keep their label on old transactions.',
+                    'A tag can be deleted only when no transactions use it. Tags in use can be archived instead — archived tags keep their label on old transactions.',
                     style: AppType.sans(11.5, height: 1.5, color: AppColors.amberText),
                   ),
                 ),

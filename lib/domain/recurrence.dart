@@ -62,10 +62,13 @@ DateTime nextOccurrence(
 ) {
   final f = dateOnly(from);
   switch (interval) {
+    // Calendar arithmetic (not Duration): on devices in DST zones, adding
+    // Duration(days: 1) across a transition yields 23/25 hours and lands on
+    // the wrong calendar day. DateTime(y, m, d + n) normalises correctly.
     case RecurringInterval.daily:
-      return f.add(const Duration(days: 1));
+      return DateTime(f.year, f.month, f.day + 1);
     case RecurringInterval.weekly:
-      return f.add(const Duration(days: 7));
+      return DateTime(f.year, f.month, f.day + 7);
     case RecurringInterval.monthly:
     case RecurringInterval.custom:
       return _addMonthsClamped(f, 1, anchorDay);

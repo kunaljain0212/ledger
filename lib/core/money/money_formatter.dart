@@ -45,10 +45,18 @@ abstract final class MoneyFormatter {
   }
 
   /// Formats a magnitude (no sign) with symbol, e.g. `₹1,24,500`.
+  ///
+  /// Whole amounts render without a fraction; fractional amounts keep their
+  /// full minor-unit precision (`₹99.99`, never truncated to `₹99`).
   static String magnitude(Money m) {
-    final major = m.abs.minorUnits ~/
-        (m.decimals == 0 ? 1 : (m.decimals == 3 ? 1000 : 100));
-    return '${symbol(m.currency)}${_group(major.toString(), m.currency)}';
+    final decimals = m.decimals;
+    final perMajor = decimals == 0 ? 1 : (decimals == 3 ? 1000 : 100);
+    final minor = m.abs.minorUnits;
+    final major = minor ~/ perMajor;
+    final frac = minor % perMajor;
+    final grouped = _group(major.toString(), m.currency);
+    if (frac == 0) return '${symbol(m.currency)}$grouped';
+    return '${symbol(m.currency)}$grouped.${frac.toString().padLeft(decimals, '0')}';
   }
 
   /// Formats with a leading minus glyph for negative values: `−₹2,320`.

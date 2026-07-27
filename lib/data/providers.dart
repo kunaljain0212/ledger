@@ -1,11 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/recurrence.dart';
 import 'ledger_data.dart';
 import 'ledger_repository.dart';
 
-/// The month the dashboard/statistics summarise. Fixed to the current fixture
-/// month; real deployments would use the device clock's month.
-final currentMonth = DateTime(2026, 7);
+/// The month the dashboard/statistics summarise: the first day of the current
+/// month, derived from the same Asia/Kolkata calendar-date logic as
+/// [recurrenceToday] so summaries and recurring generation agree on "today".
+final DateTime currentMonth = _firstOfMonth(recurrenceToday());
+
+DateTime _firstOfMonth(DateTime d) => DateTime(d.year, d.month);
 
 /// Holds the current [LedgerData] snapshot. In tests/dev without Firebase this
 /// defaults to the design fixtures; when Firebase is live, `main` resets it to

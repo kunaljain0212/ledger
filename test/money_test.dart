@@ -40,5 +40,22 @@ void main() {
     test('flow sign shows plus for positive', () {
       expect(MoneyFormatter.withFlowSign(Money.fromMajor(120000)), '+₹1,20,000');
     });
+
+    test('paise render with two decimals when non-zero', () {
+      expect(MoneyFormatter.magnitude(const Money(9999)), '₹99.99');
+      expect(MoneyFormatter.magnitude(const Money(9905)), '₹99.05');
+      expect(MoneyFormatter.magnitude(const Money(50)), '₹0.50');
+      expect(MoneyFormatter.magnitude(const Money(12450075)), '₹1,24,500.75');
+    });
+
+    test('whole amounts render without a fraction', () {
+      expect(MoneyFormatter.magnitude(const Money(9900)), '₹99');
+      expect(MoneyFormatter.magnitude(Money.zeroINR), '₹0');
+    });
+
+    test('signed keeps paise', () {
+      expect(MoneyFormatter.signed(const Money(-232050)), '−₹2,320.50');
+      expect(MoneyFormatter.withFlowSign(const Money(101)), '+₹1.01');
+    });
   });
 }

@@ -75,7 +75,9 @@ class StatisticsScreen extends ConsumerWidget {
               Expanded(
                   child: _MiniCard(
                       label: 'AVG DAILY SPEND',
-                      value: MoneyFormatter.magnitude(Money(stats.avgDailyMinor)),
+                      value: hidden
+                          ? MoneyFormatter.hiddenMask
+                          : MoneyFormatter.magnitude(Money(stats.avgDailyMinor)),
                       sub: '${stats.daysRecorded} days recorded')),
             ]),
           ),
@@ -84,7 +86,8 @@ class StatisticsScreen extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SectionHeader('Spending by tag',
-                  trailing: '${MoneyFormatter.magnitude(Money(stats.spendTotalMinor))} total'),
+                  trailing:
+                      '${hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(Money(stats.spendTotalMinor))} total'),
               if (stats.tagSpends.isEmpty)
                 const _EmptyNote('No spending recorded this month yet.')
               else
@@ -97,6 +100,7 @@ class StatisticsScreen extends ConsumerWidget {
                           amount: b.minor,
                           total: stats.spendTotalMinor,
                           maxVal: maxTag,
+                          hidden: hidden,
                           color: Color(b.colorArgb)),
                       if (b != stats.tagSpends.last) const SizedBox(height: 13),
                     ],
@@ -241,7 +245,9 @@ class _NetWorthHero extends StatelessWidget {
             serif: true, serifSize: 34, color: AppColors.textOnInk, hidden: hidden, semanticPrefix: 'Net worth'),
         const SizedBox(height: 5),
         Text(
-            'Assets ${MoneyFormatter.magnitude(stats.summary.assets)} · card debt ${MoneyFormatter.magnitude(stats.summary.liabilities)}',
+            hidden
+                ? 'Assets ${MoneyFormatter.hiddenMask} · card debt ${MoneyFormatter.hiddenMask}'
+                : 'Assets ${MoneyFormatter.magnitude(stats.summary.assets)} · card debt ${MoneyFormatter.magnitude(stats.summary.liabilities)}',
             style: AppType.sans(11.5, color: AppColors.textOnInk.withValues(alpha: .5))),
         const SizedBox(height: 16),
         SizedBox(
@@ -400,11 +406,13 @@ class _TagBar extends StatelessWidget {
       required this.amount,
       required this.total,
       required this.maxVal,
+      required this.hidden,
       required this.color});
   final String label;
   final int amount;
   final int total;
   final int maxVal;
+  final bool hidden;
   final Color color;
 
   @override
@@ -417,7 +425,9 @@ class _TagBar extends StatelessWidget {
         children: [
           Expanded(child: Text(label, style: AppType.sans(12.5, weight: FontWeight.w500))),
           MoneyText(Money(amount),
-              sign: SignMode.none, style: AppType.sans(12.5, weight: FontWeight.w500, numeric: true)),
+              sign: SignMode.none,
+              hidden: hidden,
+              style: AppType.sans(12.5, weight: FontWeight.w500, numeric: true)),
           const SizedBox(width: 4),
           Text('· $pct%', style: AppType.sans(12.5, color: AppColors.textTertiary, numeric: true)),
         ],

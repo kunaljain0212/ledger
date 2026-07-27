@@ -36,9 +36,18 @@ class CardDetailScreen extends ConsumerWidget {
     final card = _card(repo);
 
     if (card == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
-        body: SafeArea(child: Column(children: [BackHeader(label: 'Accounts')])),
+        body: SafeArea(
+          child: Column(children: [
+            const BackHeader(label: 'Accounts'),
+            const SizedBox(height: 48),
+            Text('Card not found', style: AppType.sans(15, weight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text('It may have been archived or deleted.',
+                style: AppType.sans(12.5, color: AppColors.textTertiary)),
+          ]),
+        ),
       );
     }
 
@@ -70,6 +79,7 @@ class CardDetailScreen extends ConsumerWidget {
                   limit: limit,
                   available: available,
                   util: util,
+                  statementStatus: due?.status(),
                   hidden: hidden),
             ),
             const SizedBox(height: 14),
@@ -84,7 +94,9 @@ class CardDetailScreen extends ConsumerWidget {
                 const SizedBox(width: 8),
                 Expanded(
                     child: _CardAction(
-                        label: 'Statements', green: false, onTap: () => context.push('/statements'))),
+                        label: 'Statements',
+                        green: false,
+                        onTap: () => context.push('/statements', extra: card.id))),
               ]),
             ),
             if (due != null) ...[
@@ -96,7 +108,7 @@ class CardDetailScreen extends ConsumerWidget {
                       trailing: 'Details →', onTrailingTap: () => context.push('/statement', extra: due.id)),
                   GestureDetector(
                     onTap: () => context.push('/statement', extra: due.id),
-                    child: _DueStatementCard(statement: due),
+                    child: _DueStatementCard(statement: due, hidden: hidden),
                   ),
                 ]),
               ),
@@ -145,17 +157,37 @@ class _CardHero extends StatelessWidget {
       required this.limit,
       required this.available,
       required this.util,
+      required this.statementStatus,
       required this.hidden});
   final Account card;
   final int outstanding;
   final int limit;
   final int available;
   final double util;
+
+  /// Status of the current open statement, or null when nothing is open.
+  final StatementStatus? statementStatus;
   final bool hidden;
+
+  /// Chip label + palette derived from the real statement status.
+  (String, Color, Color) get _chip => switch (statementStatus) {
+        StatementStatus.overdue => (
+            'Overdue',
+            AppColors.terracottaOnInk.withValues(alpha: .18),
+            AppColors.terracottaOnInk
+          ),
+        StatementStatus.partiallyPaid => ('Partially paid', AppColors.amberTintBg, AppColors.amber),
+        StatementStatus.due => ('Bill due', AppColors.amberTintBg, AppColors.amber),
+        StatementStatus.paid || null => (
+            'Active',
+            AppColors.greenOnInk.withValues(alpha: .18),
+            AppColors.greenOnInk
+          ),
+      };
 
   @override
   Widget build(BuildContext context) {
-    final overdue = card.card?.dueDay != null;
+    final chip = _chip;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(color: AppColors.inkCard, borderRadius: BorderRadius.circular(Radii.heroCard)),
@@ -172,8 +204,7 @@ class _CardHero extends StatelessWidget {
               ],
             ]),
           ),
-          StatusChip(overdue ? 'Bill due' : 'Active',
-              bg: AppColors.terracottaOnInk.withValues(alpha: .18), fg: AppColors.terracottaOnInk),
+          StatusChip(chip.$1, bg: chip.$2, fg: chip.$3),
         ]),
         const SizedBox(height: 18),
         Text('OUTSTANDING',
@@ -191,7 +222,7 @@ class _CardHero extends StatelessWidget {
             value: util.clamp(0, 1),
             minHeight: 7,
             backgroundColor: Colors.white.withValues(alpha: .14),
-            color: util > .5 ? AppColors.terracottaOnInk : AppColors.terracottaOnInk,
+            color: util > .5 ? AppColors.terracottaOnInk : AppColors.amber,
           ),
         ),
         const SizedBox(height: 8),
@@ -212,8 +243,9 @@ class _CardHero extends StatelessWidget {
 }
 
 class _DueStatementCard extends StatelessWidget {
-  const _DueStatementCard({required this.statement});
+  const _DueStatementCard({required this.statement, required this.hidden});
   final CardStatement statement;
+  final bool hidden;
 
   @override
   Widget build(BuildContext context) {
@@ -250,7 +282,7 @@ class _DueStatementCard extends StatelessWidget {
         children: [
           Text(label, style: AppType.sans(10.5, weight: FontWeight.w500, color: AppColors.textTertiary)),
           const SizedBox(height: 3),
-          Text(MoneyFormatter.magnitude(m),
+          Text(hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(m),
               style: AppType.sans(14, weight: FontWeight.w600, color: color, numeric: true)),
         ],
       );

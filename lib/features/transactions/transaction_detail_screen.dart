@@ -30,15 +30,25 @@ class TransactionDetailScreen extends ConsumerWidget {
     final txn = repo.transactions.where((t) => t.id == txnId).firstOrNull;
 
     if (txn == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
-        body: SafeArea(child: Column(children: [BackHeader(label: 'Transactions')])),
+        body: SafeArea(
+          child: Column(children: [
+            const BackHeader(label: 'Transactions'),
+            const Spacer(),
+            Text('Transaction not found', style: AppType.sectionTitle),
+            const Spacer(),
+          ]),
+        ),
       );
     }
 
     final ks = KindStyle.of(txn.kind);
     final tag = repo.tagById(txn.tagId);
     final acctLabel = txn.source?.label ?? txn.destination?.label ?? '—';
+    // Statement-linked transactions are locked: they can't be edited or
+    // deleted without breaking the statement's totals.
+    final locked = txn.statementId != null;
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -49,9 +59,11 @@ class TransactionDetailScreen extends ConsumerWidget {
           children: [
             BackHeader(
               label: 'Transactions',
-              trailing: 'Edit',
-              onTrailingTap: () =>
-                  context.push('/add', extra: AddTransactionArgs(edit: txn)),
+              trailing: locked ? null : 'Edit',
+              onTrailingTap: locked
+                  ? null
+                  : () =>
+                      context.push('/add', extra: AddTransactionArgs(edit: txn)),
             ),
             const SizedBox(height: 24),
             Center(
@@ -88,9 +100,13 @@ class TransactionDetailScreen extends ConsumerWidget {
                 ),
                 child: Column(children: [
                   _field('Type', txn.kind.label),
-                  _field(txn.destination != null && txn.source == null ? 'To' : 'From', acctLabel),
+                  if (txn.kind == TransactionKind.transfer) ...[
+                    _field('From', txn.source?.label ?? '—'),
+                    _field('To', txn.destination?.label ?? '—'),
+                  ] else
+                    _field(txn.destination != null && txn.source == null ? 'To' : 'From', acctLabel),
                   _field('Tag', tag?.name ?? (txn.kind == TransactionKind.transfer ? 'Transfer' : 'Uncategorized')),
-                  if (txn.description != null) _field('Description', txn.description!),
+                  if (txn.description?.isNotEmpty ?? false) _field('Description', txn.description!),
                   _field('Recurring', txn.recurringRuleId == null ? 'Not linked' : 'Linked'),
                   _field('Created', _dateLine(txn.createdAt ?? txn.date), divider: false),
                 ]),
@@ -138,38 +154,55 @@ class TransactionDetailScreen extends ConsumerWidget {
                             extra: AddTransactionArgs(template: txn)),
                       ),
                     ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: _MiniAction(
-                        label: 'Delete',
-                        bg: AppColors.terracottaTintBg,
-                        fg: AppColors.terracotta,
-                        onTap: () async {
-                          final ok = await showLedgerConfirm(
-                            context,
-                            title: 'Delete this transaction?',
-                            body:
-                                'This reverses its effect on $acctLabel exactly once. '
-                                '${tag?.name != null ? 'The ${tag!.name} total changes and ' : ''}'
-                                'spending analytics update.',
-                            confirmLabel: 'Delete',
-                          );
-                          if (!ok || !context.mounted) return;
-                          final writer = ref.read(transactionWriterProvider);
-                          try {
-                            await writer?.delete(txn);
-                            if (context.mounted) Navigator.of(context).maybePop();
-                          } catch (_) {
-                            if (context.mounted) {
+                    if (!locked) ...[
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: _MiniAction(
+                          label: 'Delete',
+                          bg: AppColors.terracottaTintBg,
+                          fg: AppColors.terracotta,
+                          onTap: () async {
+                            final ok = await showLedgerConfirm(
+                              context,
+                              title: 'Delete this transaction?',
+                              body:
+                                  'This reverses its effect on $acctLabel exactly once. '
+                                  '${tag?.name != null ? 'The ${tag!.name} total changes and ' : ''}'
+                                  'spending analytics update.',
+                              confirmLabel: 'Delete',
+                            );
+                            if (!ok || !context.mounted) return;
+                            final writer = ref.read(transactionWriterProvider);
+                            if (writer == null) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text("Couldn't delete — nothing changed.")),
+                                const SnackBar(
+                                    content:
+                                        Text("Not signed in — can't delete.")),
                               );
+                              return;
                             }
-                          }
-                        },
+                            try {
+                              await writer.delete(txn);
+                              if (context.mounted) Navigator.of(context).maybePop();
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text("Couldn't delete — nothing changed.")),
+                                );
+                              }
+                            }
+                          },
+                        ),
                       ),
-                    ),
+                    ],
                   ]),
+                  if (locked) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Part of a generated card statement — editing or deleting is blocked; record an adjustment on the current cycle instead.',
+                      style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary),
+                    ),
+                  ],
                 ]),
               ),
             ),

@@ -33,6 +33,32 @@ class HomeScreen extends ConsumerWidget {
     final hidden = ref.watch(hiddenBalanceProvider);
     final recent = repo.transactions.take(4).toList();
 
+    if (!repo.loaded) {
+      return SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 116),
+          children: [
+            _Header(
+              hidden: hidden,
+              onToggleHidden: () => ref.read(hiddenBalanceProvider.notifier).toggle(),
+              onMore: () => context.push('/more'),
+            ),
+            const SizedBox(height: 120),
+            const Center(
+                child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.green))),
+            const SizedBox(height: 12),
+            Center(
+                child: Text('Loading your ledger…',
+                    style: AppType.sans(12, color: AppColors.textTertiary))),
+          ],
+        ),
+      );
+    }
+
     return SafeArea(
       bottom: false,
       child: ListView(
@@ -47,7 +73,8 @@ class HomeScreen extends ConsumerWidget {
           _NetWorthCard(summary: summary, hidden: hidden),
           if (_overdue(repo) case final ov?) ...[
             const SizedBox(height: Insets.md),
-            _OverdueBanner(info: ov, onTap: () => context.push('/card', extra: ov.cardId)),
+            _OverdueBanner(
+                info: ov, hidden: hidden, onTap: () => context.push('/card', extra: ov.cardId)),
           ],
           const SizedBox(height: Insets.lg),
           const _QuickActions(),
@@ -57,7 +84,7 @@ class HomeScreen extends ConsumerWidget {
           _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
           if (_upcoming(repo).isNotEmpty) ...[
             const SizedBox(height: Insets.section),
-            _ComingUp(repo: repo, items: _upcoming(repo)),
+            _ComingUp(repo: repo, items: _upcoming(repo), hidden: hidden),
           ],
           const SizedBox(height: Insets.section),
           _Recent(repo: repo, hidden: hidden, transactions: recent, onHistory: onOpenActivity),
@@ -296,8 +323,9 @@ _OverdueInfo? _overdue(LedgerRepository repo) {
 }
 
 class _OverdueBanner extends StatelessWidget {
-  const _OverdueBanner({required this.info, this.onTap});
+  const _OverdueBanner({required this.info, required this.hidden, this.onTap});
   final _OverdueInfo info;
+  final bool hidden;
   final VoidCallback? onTap;
 
   static String _d(DateTime d) {
@@ -328,7 +356,7 @@ class _OverdueBanner extends StatelessWidget {
                   style: AppType.sans(13,
                       weight: FontWeight.w600, color: AppColors.terracottaText)),
               const SizedBox(height: 2),
-              Text('${MoneyFormatter.magnitude(Money(info.remainingMinor))} was due on ${_d(info.dueDate)} · tap to record a payment',
+              Text('${hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(Money(info.remainingMinor))} was due on ${_d(info.dueDate)} · tap to record a payment',
                   style: AppType.sans(12, color: const Color(0xFF96574A), numeric: true)),
             ]),
           ),
@@ -579,9 +607,10 @@ List<RecurringRule> _upcoming(LedgerRepository repo) {
 }
 
 class _ComingUp extends StatelessWidget {
-  const _ComingUp({required this.repo, required this.items});
+  const _ComingUp({required this.repo, required this.items, required this.hidden});
   final LedgerRepository repo;
   final List<RecurringRule> items;
+  final bool hidden;
 
   static const _months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -643,7 +672,7 @@ class _ComingUp extends StatelessWidget {
                     ]),
                   ),
                   const SizedBox(width: 8),
-                  Text(MoneyFormatter.magnitude(r.amount),
+                  Text(hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(r.amount),
                       style: AppType.sans(13.5, weight: FontWeight.w600, numeric: true)),
                 ]),
               ),

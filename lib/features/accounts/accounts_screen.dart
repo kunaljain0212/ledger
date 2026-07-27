@@ -67,6 +67,8 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
       ('Bank & cash', false, accounts.where((a) => a.type == AccountType.bank || a.type == AccountType.cash).toList()),
       ('Investments', false, accounts.where((a) => a.type == AccountType.investment).toList()),
       ('Credit cards', true, accounts.where((a) => a.type == AccountType.creditCard).toList()),
+      ('Other', false,
+          accounts.where((a) => a.type == AccountType.otherAsset || a.type == AccountType.otherLiability).toList()),
     ].where((g) => g.$3.isNotEmpty).toList();
 
     return SafeArea(
@@ -112,9 +114,14 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                     color: AppColors.surface,
                     borderRadius: BorderRadius.circular(Radii.card),
                     border: Border.all(color: AppColors.hairline)),
-                child: Text(
-                    _query.isNotEmpty ? 'No accounts match your search.' : 'No accounts yet.',
-                    style: AppType.sans(12.5, color: AppColors.textTertiary)),
+                child: !repo.loaded
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green))
+                    : Text(
+                        _query.isNotEmpty ? 'No accounts match your search.' : 'No accounts yet.',
+                        style: AppType.sans(12.5, color: AppColors.textTertiary)),
               ),
             ),
           for (final g in groups) ...[
@@ -185,9 +192,12 @@ class _Group extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Cards show the outstanding magnitude; asset groups sum signed balances so
+    // an overdrawn account reduces the subtotal instead of inflating it.
     var total = 0;
     for (final a in accounts) {
-      total += repo.accountBalance(a.id).minorUnits.abs();
+      final bal = repo.accountBalance(a.id).minorUnits;
+      total += isCard ? bal.abs() : bal;
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Insets.xl),

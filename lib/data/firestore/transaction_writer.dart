@@ -25,6 +25,12 @@ class TransactionWriter {
     await _db.runTransaction((tx) async {
       final txnRef = refs.transactions.doc(txn.id);
 
+      // Idempotency guard: if the document already exists (double-tap, two
+      // concurrent generators racing on the same deterministic id), do nothing
+      // — otherwise the balance deltas would be applied twice.
+      final existing = await tx.get(txnRef);
+      if (existing.exists) return;
+
       // Compute per-sub-account deltas.
       final deltas = _deltas(txn);
 
@@ -68,7 +74,20 @@ class TransactionWriter {
     }
     _validate(updated);
     await _db.runTransaction((tx) async {
-      final net = updateNetDeltas(previous, updated);
+      // Reverse the effects the ledger actually recorded, not what the caller
+      // remembers: read the stored document inside the transaction so a stale
+      // in-memory `previous` (edited elsewhere, delayed snapshot) can never
+      // corrupt balances.
+      final storedSnap = await tx.get(refs.transactions.doc(updated.id));
+      final storedData = storedSnap.data();
+      if (storedData == null) {
+        throw StateError('transaction ${updated.id} does not exist');
+      }
+      final stored = LedgerTransaction.fromMap(updated.id, storedData);
+      if (stored.deleted) {
+        throw StateError('transaction ${updated.id} is deleted');
+      }
+      final net = updateNetDeltas(stored, updated);
 
       // Firestore requires all reads before any writes.
       final snaps = <AccountRef, DocumentSnapshot<Map<String, dynamic>>>{};
@@ -93,9 +112,17 @@ class TransactionWriter {
   }
 
   /// Deletes a transaction and reverses its balance effects exactly once.
+  /// Idempotent: a missing or already-tombstoned document is a no-op, so a
+  /// double-tap or retry never reverses balances twice.
   Future<void> delete(LedgerTransaction txn) async {
     await _db.runTransaction((tx) async {
-      final deltas = _deltas(txn);
+      final txnSnap = await tx.get(refs.transactions.doc(txn.id));
+      final data = txnSnap.data();
+      if (data == null || data['deleted'] == true) return;
+      // Reverse the effects the ledger actually recorded, not the caller's
+      // possibly-stale copy.
+      final stored = LedgerTransaction.fromMap(txn.id, data);
+      final deltas = _deltas(stored);
       for (final entry in deltas.entries) {
         final ref =
             refs.subAccounts(entry.key.accountId).doc(entry.key.subAccountId);

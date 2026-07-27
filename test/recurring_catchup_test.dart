@@ -98,6 +98,15 @@ void main() {
       expect(plannedOccurrences(rule, today).map(isoDate).toList(),
           ['2026-05-01', '2026-06-01']);
     });
+
+    test('custom intervals plan nothing (no computable schedule)', () {
+      final rule = _rule(
+        interval: RecurringInterval.custom,
+        nextOccurrence: DateTime(2026, 5, 1),
+        anchorDay: 1,
+      );
+      expect(plannedOccurrences(rule, today), isEmpty);
+    });
   });
 
   group('RecurringCatchupService.run', () {
@@ -195,6 +204,21 @@ void main() {
           ['t_rent_2026-06-01', 't_rent_2026-07-01']);
       expect(report.created, 2);
       expect(isoDate(gw.watermarks['rent']!.last), '2026-07-01');
+    });
+
+    test('never auto-generates custom-interval rules', () async {
+      final gw = FakeCatchupGateway();
+      final rule = _rule(
+        id: 'cust',
+        interval: RecurringInterval.custom,
+        nextOccurrence: DateTime(2026, 5, 1),
+      );
+      final report = await RecurringCatchupService(gw)
+          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+
+      expect(gw.created, isEmpty);
+      expect(gw.watermarks, isEmpty);
+      expect(report.results.single.skipped, SkipReason.nothingDue);
     });
 
     test('a transfer needs both sub-accounts live', () async {

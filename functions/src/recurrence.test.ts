@@ -1,5 +1,11 @@
 import { DateTime } from "luxon";
-import { nextOccurrence, occurrencesBetween, occurrenceKey } from "./recurrence";
+import {
+  localIso,
+  nextOccurrence,
+  occurrencesBetween,
+  occurrenceKey,
+  plannedOccurrences,
+} from "./recurrence";
 
 const zone = "Asia/Kolkata";
 const d = (iso: string) => DateTime.fromISO(iso, { zone });
@@ -48,5 +54,78 @@ describe("occurrencesBetween — catch-up", () => {
 describe("occurrenceKey — idempotency", () => {
   test("stable per rule + due date", () => {
     expect(occurrenceKey("rule1", d("2026-08-01"))).toBe("rule1_2026-08-01");
+  });
+});
+
+describe("localIso — offset-less local ISO, matching the Dart client", () => {
+  test("date-only value renders like Dart's toIso8601String", () => {
+    expect(localIso(d("2026-07-15"))).toBe("2026-07-15T00:00:00.000");
+  });
+});
+
+describe("plannedOccurrences — client planner parity", () => {
+  test("fresh rule seeds from its stored nextOccurrence (no back-fill past it)", () => {
+    const out = plannedOccurrences(
+      { interval: "monthly", anchorDay: 10, nextOccurrence: "2026-05-10" },
+      d("2026-07-20")
+    );
+    expect(out.map((o) => o.toISODate())).toEqual([
+      "2026-05-10",
+      "2026-06-10",
+      "2026-07-10",
+    ]);
+  });
+
+  test("generated rule continues strictly after lastGeneratedAt", () => {
+    const out = plannedOccurrences(
+      {
+        interval: "monthly",
+        anchorDay: 10,
+        lastGeneratedAt: "2026-06-10",
+        nextOccurrence: "2026-05-10", // stale seed must be ignored
+      },
+      d("2026-07-20")
+    );
+    expect(out.map((o) => o.toISODate())).toEqual(["2026-07-10"]);
+  });
+
+  test("respects endDate", () => {
+    const out = plannedOccurrences(
+      {
+        interval: "monthly",
+        anchorDay: 10,
+        nextOccurrence: "2026-05-10",
+        endDate: "2026-06-15",
+      },
+      d("2026-09-01")
+    );
+    expect(out.map((o) => o.toISODate())).toEqual(["2026-05-10", "2026-06-10"]);
+  });
+
+  test("custom intervals are always skipped", () => {
+    expect(
+      plannedOccurrences(
+        { interval: "custom", anchorDay: 1, nextOccurrence: "2026-05-01" },
+        d("2026-07-20")
+      )
+    ).toEqual([]);
+  });
+
+  test("weekly rules step by 7 days", () => {
+    const out = plannedOccurrences(
+      { interval: "weekly", anchorDay: 1, nextOccurrence: "2026-07-01" },
+      d("2026-07-16")
+    );
+    expect(out.map((o) => o.toISODate())).toEqual([
+      "2026-07-01",
+      "2026-07-08",
+      "2026-07-15",
+    ]);
+  });
+
+  test("no watermark and no seed owes nothing", () => {
+    expect(
+      plannedOccurrences({ interval: "monthly", anchorDay: 1 }, d("2026-07-20"))
+    ).toEqual([]);
   });
 });

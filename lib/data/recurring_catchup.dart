@@ -118,6 +118,12 @@ class RecurringCatchupService {
     if (!_accountsLive(rule, liveSubAccountIds)) {
       return RuleCatchupResult(rule.id, skipped: SkipReason.blockedAccount);
     }
+    // Custom intervals have no schedule the client can compute; never
+    // auto-generate them (recurrence.dart would otherwise treat them as
+    // monthly).
+    if (rule.interval == RecurringInterval.custom) {
+      return RuleCatchupResult(rule.id, skipped: SkipReason.nothingDue);
+    }
 
     final due = plannedOccurrences(rule, today);
     if (due.isEmpty) {
@@ -236,6 +242,8 @@ List<ReviewOccurrence> reviewQueue(
 /// Kept as a free function so it can be unit-tested independently of the
 /// gateway.
 List<DateTime> plannedOccurrences(RecurringRule rule, DateTime today) {
+  // Custom intervals have no computable schedule — plan nothing for them.
+  if (rule.interval == RecurringInterval.custom) return const [];
   final end = dateOnly(today);
   final endDate = rule.endDate == null ? null : dateOnly(rule.endDate!);
   var cursor = rule.lastGeneratedAt != null

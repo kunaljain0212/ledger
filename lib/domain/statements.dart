@@ -128,11 +128,17 @@ List<PlannedStatement> plannedStatements({
   }
 
   // Floor: don't regenerate covered cycles; for a fresh card, start at the
-  // cycle that contains its first transaction.
-  final floor = coveredUntil ?? earliestTxn?.subtract(const Duration(days: 1));
+  // cycle that contains its first transaction. Day stepping uses calendar
+  // arithmetic (DateTime(y, m, d ± 1)), not Duration, to stay DST-safe on
+  // devices outside fixed-offset zones.
+  final floor = coveredUntil ??
+      (earliestTxn == null
+          ? null
+          : DateTime(earliestTxn.year, earliestTxn.month, earliestTxn.day - 1));
   if (floor == null) return const [];
 
-  final first = firstStatementDateAfter(floor.add(const Duration(days: 1)), statementDay);
+  final first = firstStatementDateAfter(
+      DateTime(floor.year, floor.month, floor.day + 1), statementDay);
   var y = first.year, m = first.month, guard = 0;
   final out = <PlannedStatement>[];
 
@@ -141,7 +147,8 @@ List<PlannedStatement> plannedStatements({
     final statementDate = clampDayToMonth(y, m, statementDay);
     if (statementDate.isAfter(end)) break;
 
-    final periodEnd = statementDate.subtract(const Duration(days: 1));
+    final periodEnd = DateTime(
+        statementDate.year, statementDate.month, statementDate.day - 1);
     final prevY = m == 1 ? y - 1 : y;
     final prevM = m == 1 ? 12 : m - 1;
     final periodStart = clampDayToMonth(prevY, prevM, statementDay);
