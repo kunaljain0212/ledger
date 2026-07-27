@@ -1,0 +1,9 @@
+build/
+.dart_tool/
+ios/Pods/
+.idea/
+*.iml
+ios/Flutter/ephemeral/
+android/.gradle/
+functions/node_modules/
+functions/lib/

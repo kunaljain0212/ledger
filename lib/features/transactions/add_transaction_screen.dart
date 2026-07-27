@@ -1,0 +1,631 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_typography.dart';
+import '../../data/firestore/firebase_providers.dart';
+import '../../data/ledger_repository.dart';
+import '../../data/providers.dart';
+import '../../domain/enums.dart';
+import '../../domain/models/account.dart';
+import '../../domain/models/ledger_transaction.dart';
+import '../../domain/models/tag.dart';
+import '../../widgets/sheets.dart';
+
+/// Arguments for the Add screen, passed via the router's `extra`.
+/// - [edit]: update an existing transaction in place (id preserved).
+/// - [template]: prefill the fields but save as a NEW transaction (Duplicate).
+/// Both null → a blank new-transaction flow.
+class AddTransactionArgs {
+  const AddTransactionArgs({this.edit, this.template, this.initialKind});
+  final LedgerTransaction? edit;
+  final LedgerTransaction? template;
+
+  /// Preselects the entry kind for a blank flow (from Home quick actions). One
+  /// of expense/income/transfer; ignored when [edit] or [template] is set.
+  final TransactionKind? initialKind;
+}
+
+/// The highest-frequency flow: amount-first, keypad always up, two taps from
+/// open to saved. Card expenses show the projected outstanding before saving;
+/// card bill payments are routed to Transfer, never Expense.
+///
+/// Save persists atomically through [TransactionWriter] when signed in, so the
+/// ledger row and the affected sub-account balances commit together. In edit
+/// mode ([AddTransactionArgs.edit]) Save re-diffs the balance effects via
+/// [TransactionWriter.update]; otherwise it creates a new row.
+class AddTransactionScreen extends ConsumerStatefulWidget {
+  const AddTransactionScreen({super.key, this.onClose, this.args});
+  final VoidCallback? onClose;
+  final AddTransactionArgs? args;
+
+  @override
+  ConsumerState<AddTransactionScreen> createState() => _AddTransactionScreenState();
+}
+
+class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
+  TransactionKind _type = TransactionKind.expense;
+  String _amount = '0';
+  String _title = '';
+  String? _sourceSubId;
+  String? _destSubId;
+  String? _tagId;
+  DateTime _date = DateTime.now();
+  bool _saving = false;
+
+  /// Non-null when editing an existing row (its effects are reversed on save).
+  LedgerTransaction? _editing;
+
+  /// True when prefilled from an edit/duplicate seed (skip auto-defaults).
+  bool _seeded = false;
+
+  bool get _isEditing => _editing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    // Prefill from an edited or duplicated transaction.
+    final seed = widget.args?.edit ?? widget.args?.template;
+    if (seed != null) {
+      _seeded = true;
+      _editing = widget.args?.edit; // only edit mode updates in place
+      _type = seed.kind;
+      final rupees = seed.amountMinor ~/ 100;
+      _amount = rupees <= 0 ? '0' : rupees.toString();
+      _title = seed.title;
+      _tagId = seed.tagId;
+      _date = seed.date;
+      switch (seed.kind) {
+        case TransactionKind.income:
+          _sourceSubId = seed.destination?.subAccountId; // single picker = target
+        case TransactionKind.transfer:
+          _sourceSubId = seed.source?.subAccountId;
+          _destSubId = seed.destination?.subAccountId;
+        default:
+          _sourceSubId = seed.source?.subAccountId;
+      }
+    } else if (widget.args?.initialKind != null) {
+      _type = widget.args!.initialKind!;
+    }
+  }
+
+  bool get _isTransfer => _type == TransactionKind.transfer;
+  bool get _isIncome => _type == TransactionKind.income;
+  int get _amountRupees => int.tryParse(_amount.isEmpty ? '0' : _amount) ?? 0;
+  bool get _canSave => _amountRupees > 0 && !_saving;
+
+  String get _amtLabel => switch (_type) {
+        TransactionKind.income => 'AMOUNT RECEIVED',
+        TransactionKind.transfer => 'AMOUNT TO MOVE',
+        _ => 'AMOUNT SPENT',
+      };
+
+  void _tap(String k) {
+    setState(() {
+      if (k == '⌫') {
+        _amount = _amount.length <= 1 ? '0' : _amount.substring(0, _amount.length - 1);
+      } else if (_amount == '0') {
+        _amount = k;
+      } else if (_amount.length < 12) {
+        _amount += k;
+      }
+    });
+  }
+
+  /// Default the source/tag from the repository the first time we build.
+  void _ensureDefaults(LedgerRepository repo) {
+    _sourceSubId ??= _firstAssetSub(repo)?.id;
+    _destSubId ??= _firstAssetSub(repo, exclude: _sourceSubId)?.id;
+    _tagId ??= repo.tags
+            .where((t) => t.name == 'Groceries')
+            .firstOrNull
+            ?.id ??
+        repo.tags.firstOrNull?.id;
+  }
+
+  SubAccount? _firstAssetSub(LedgerRepository repo, {String? exclude}) {
+    for (final a in repo.accounts) {
+      if (a.isLiability) continue;
+      for (final s in repo.subsOf(a.id)) {
+        if (s.id != exclude) return s;
+      }
+    }
+    return null;
+  }
+
+  String _subLabel(LedgerRepository repo, String? subId) {
+    if (subId == null) return 'Select account';
+    final sub = repo.subAccounts.where((s) => s.id == subId).firstOrNull;
+    if (sub == null) return 'Select account';
+    final acct = repo.accountById(sub.accountId);
+    return '${acct?.name ?? ''} · ${sub.name}';
+  }
+
+  Future<void> _pickAccount(LedgerRepository repo, {required bool isDest}) async {
+    final items = [
+      for (final a in repo.accounts)
+        for (final s in repo.subsOf(a.id))
+          PickerItem(
+            id: s.id,
+            label: '${a.name} · ${s.name}',
+            meta: a.type.label,
+            glyph: a.initial,
+            tone: a.colorTone,
+          ),
+    ];
+    final picked = await showPickerSheet(
+      context,
+      title: isDest ? 'Choose destination' : 'Choose account',
+      searchHint: 'Search accounts and sub-accounts',
+      items: items,
+      selectedId: isDest ? _destSubId : _sourceSubId,
+    );
+    if (picked != null) {
+      setState(() => isDest ? _destSubId = picked : _sourceSubId = picked);
+    }
+  }
+
+  Future<void> _pickTag(LedgerRepository repo) async {
+    final items = [
+      for (final t in repo.tags)
+        PickerItem(id: t.id, label: t.name, glyph: t.glyph, tone: t.colorTone),
+    ];
+    final picked = await showPickerSheet(
+      context,
+      title: 'Choose a tag',
+      searchHint: 'Search tags',
+      items: items,
+      selectedId: _tagId,
+      createNoun: 'tag',
+      onCreate: (name) => _createTag(name),
+    );
+    if (picked != null) setState(() => _tagId = picked);
+  }
+
+  /// Creates a tag inline from the picker and returns its new id.
+  Future<String?> _createTag(String name) async {
+    final writer = ref.read(tagWriterProvider);
+    if (writer == null || name.trim().isEmpty) return null;
+    return writer.create(Tag(id: '', name: name.trim()));
+  }
+
+  AccountRef? _ref(LedgerRepository repo, String? subId) {
+    if (subId == null) return null;
+    final sub = repo.subAccounts.where((s) => s.id == subId).firstOrNull;
+    if (sub == null) return null;
+    return AccountRef(
+      accountId: sub.accountId,
+      subAccountId: sub.id,
+      label: _subLabel(repo, subId),
+    );
+  }
+
+  Future<void> _save(LedgerRepository repo) async {
+    final writer = ref.read(transactionWriterProvider);
+    final source = _isIncome ? null : _ref(repo, _sourceSubId);
+    final dest = _isIncome
+        ? _ref(repo, _sourceSubId) // income lands in the chosen account
+        : (_isTransfer ? _ref(repo, _destSubId) : null);
+
+    if (_isTransfer && source?.subAccountId == dest?.subAccountId) {
+      _snack('Transfer needs two different accounts');
+      return;
+    }
+
+    if (writer == null) {
+      _snack("Not signed in — can't save yet.");
+      return;
+    }
+
+    final txn = LedgerTransaction(
+      id: _editing?.id ?? 't_${DateTime.now().microsecondsSinceEpoch}',
+      kind: _type,
+      title: _title.trim().isEmpty ? _type.label : _title.trim(),
+      amountMinor: Money.fromMajor(_amountRupees).minorUnits,
+      date: _date,
+      source: source,
+      destination: dest,
+      tagId: _isTransfer ? null : _tagId,
+      recurringRuleId: _editing?.recurringRuleId,
+      statementId: _editing?.statementId,
+      creationSource: _editing?.creationSource ?? CreationSource.manual,
+      createdAt: _editing?.createdAt,
+    );
+
+    setState(() => _saving = true);
+    try {
+      if (_editing != null) {
+        await writer.update(_editing!, txn);
+      } else {
+        await writer.create(txn);
+      }
+      if (mounted) {
+        final verb = _isEditing ? 'updated' : 'saved';
+        _snack('${_type.label} $verb · ${MoneyFormatter.magnitude(txn.amount)}');
+        widget.onClose?.call();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        _snack("Couldn't save — nothing was written. Your entry is kept.");
+      }
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 1, 12, 31),
+    );
+    if (picked != null) {
+      setState(() => _date = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
+  String _dateLabel() {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final now = DateTime.now();
+    final isToday = _date.year == now.year && _date.month == now.month && _date.day == now.day;
+    final label = '${_date.day} ${months[_date.month - 1]} ${_date.year}';
+    return isToday ? 'Today, $label' : label;
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg, style: AppType.sans(13, color: AppColors.textOnInk)),
+        backgroundColor: AppColors.inkCard,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = ref.watch(ledgerRepositoryProvider);
+    if (!_seeded) _ensureDefaults(repo);
+
+    final money = Money.fromMajor(_amountRupees);
+    final signPrefix = _isIncome ? '+ ' : (_type == TransactionKind.expense ? '− ' : '');
+    final amtColor = _isIncome ? AppColors.green : AppColors.textPrimary;
+
+    // Card-spend note: expense whose source sub-account belongs to a card.
+    final sourceSub = repo.subAccounts.where((s) => s.id == _sourceSubId).firstOrNull;
+    final sourceAcct = sourceSub == null ? null : repo.accountById(sourceSub.accountId);
+    final isCardSpend = _type == TransactionKind.expense && (sourceAcct?.isCard ?? false);
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Insets.xl, 0, Insets.xl, 14),
+            child: Row(children: [
+              GestureDetector(
+                onTap: widget.onClose,
+                child: Text('Cancel',
+                    style: AppType.sans(14, weight: FontWeight.w500, color: AppColors.textSecondary)),
+              ),
+              Expanded(
+                  child: Text(_isEditing ? 'Edit transaction' : 'New transaction',
+                      textAlign: TextAlign.center,
+                      style: AppType.sans(15, weight: FontWeight.w600))),
+              GestureDetector(
+                onTap: _canSave ? () => _save(repo) : null,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _canSave ? AppColors.green : AppColors.fillStrong,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Color(0xFFEAF3EC)))
+                      : Text('Save',
+                          style: AppType.sans(13,
+                              weight: FontWeight.w600,
+                              color: _canSave ? AppColors.textOnInk : AppColors.textQuaternary)),
+                ),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                  color: AppColors.fillStrong, borderRadius: BorderRadius.circular(Radii.button)),
+              child: Row(children: [
+                for (final t in const [
+                  TransactionKind.expense,
+                  TransactionKind.income,
+                  TransactionKind.transfer
+                ])
+                  Expanded(child: _Segment(t, selected: _type == t, onTap: () => setState(() => _type = t))),
+              ]),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 26),
+            child: Column(children: [
+              Text(_amtLabel,
+                  style: AppType.sans(11,
+                      weight: FontWeight.w500, color: AppColors.textTertiary, letterSpacing: 1.1)),
+              const SizedBox(height: 8),
+              FittedBox(
+                child: Text('$signPrefix${MoneyFormatter.magnitude(money)}',
+                    style: AppType.serif(52, color: amtColor)),
+              ),
+              const SizedBox(height: 4),
+              Text(_amountRupees > 0 ? 'Tap a key to edit the amount' : 'Enter an amount to continue',
+                  style: AppType.sans(11.5, color: AppColors.textTertiary)),
+            ]),
+          ),
+          const SizedBox(height: 20),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: Column(children: [
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(Radii.card),
+                    border: Border.all(color: AppColors.hairline),
+                  ),
+                  child: Column(children: [
+                    _TitleRow(
+                      value: _title,
+                      hint: _isTransfer ? 'To Fixed Deposit' : 'e.g. BigBasket groceries',
+                      onChanged: (v) => setState(() => _title = v),
+                    ),
+                    _NavRow(
+                      label: _isIncome ? 'To' : 'From',
+                      value: _subLabel(repo, _sourceSubId),
+                      onTap: () => _pickAccount(repo, isDest: false),
+                    ),
+                    if (_isTransfer)
+                      _NavRow(
+                        label: 'To',
+                        value: _subLabel(repo, _destSubId),
+                        onTap: () => _pickAccount(repo, isDest: true),
+                      ),
+                    if (!_isTransfer)
+                      _TagRow(
+                        label: _tagId == null
+                            ? 'Uncategorized'
+                            : (repo.tagById(_tagId)?.name ?? 'Uncategorized'),
+                        onTap: () => _pickTag(repo),
+                      ),
+                    _NavRow(label: 'Date', value: _dateLabel(), onTap: _pickDate),
+                  ]),
+                ),
+                if (isCardSpend) ...[
+                  const SizedBox(height: 9),
+                  _CardNote(cardName: sourceAcct!.name),
+                ],
+              ]),
+            ),
+          ),
+          _Keypad(onTap: _tap, onDone: _canSave ? () => _save(repo) : null),
+        ]),
+      ),
+    );
+  }
+
+}
+
+class _TitleRow extends StatelessWidget {
+  const _TitleRow({required this.value, required this.hint, required this.onChanged});
+  final String value;
+  final String hint;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline))),
+      child: Row(children: [
+        SizedBox(width: 64, child: Text('Title', style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
+        Expanded(
+          child: TextField(
+            onChanged: onChanged,
+            style: AppType.sans(13.5, weight: FontWeight.w500),
+            cursorColor: AppColors.green,
+            decoration: InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              hintText: hint,
+              hintStyle: AppType.sans(13.5, color: AppColors.textQuaternary),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _NavRow extends StatelessWidget {
+  const _NavRow({required this.label, required this.value, required this.onTap});
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline))),
+        child: Row(children: [
+          SizedBox(width: 64, child: Text(label, style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
+          Expanded(child: Text(value, style: AppType.sans(13.5, weight: FontWeight.w500))),
+          const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _TagRow extends StatelessWidget {
+  const _TagRow({required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline))),
+        child: Row(children: [
+          SizedBox(width: 64, child: Text('Tag', style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                    color: AppColors.greenTintBg, borderRadius: BorderRadius.circular(8)),
+                child: Text(label, style: AppType.sans(12, weight: FontWeight.w500, color: AppColors.green)),
+              ),
+            ),
+          ),
+          const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _CardNote extends StatelessWidget {
+  const _CardNote({required this.cardName});
+  final String cardName;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: AppColors.amberTintBg,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: AppColors.amber.withValues(alpha: .2)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.info_outline, size: 16, color: AppColors.amber),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            'This is a card spend. $cardName outstanding will increase and available credit will drop. Paying the bill later is recorded as a transfer.',
+            style: AppType.sans(11.5, height: 1.45, color: AppColors.amberText),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Segment extends StatelessWidget {
+  const _Segment(this.kind, {required this.selected, required this.onTap});
+  final TransactionKind kind;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 34,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? AppColors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          boxShadow: selected
+              ? [BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 2, offset: const Offset(0, 1))]
+              : null,
+        ),
+        child: Text(kind.label,
+            style: AppType.sans(12.5,
+                weight: FontWeight.w600,
+                color: selected ? AppColors.textPrimary : AppColors.textSecondary)),
+      ),
+    );
+  }
+}
+
+class _Keypad extends StatelessWidget {
+  const _Keypad({required this.onTap, this.onDone});
+  final void Function(String) onTap;
+
+  /// Invoked by the ✓ key; null disables it (amount not yet valid).
+  final VoidCallback? onDone;
+
+  static const _keys = ['1', '2', '3', '⌫', '4', '5', '6', '·', '7', '8', '9', '', '00', '0', '.', '✓'];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 9, 6, 30),
+      decoration: const BoxDecoration(
+        color: AppColors.fillStrong,
+        border: Border(top: BorderSide(color: AppColors.hairline)),
+      ),
+      child: GridView.count(
+        crossAxisCount: 4,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        crossAxisSpacing: 7,
+        mainAxisSpacing: 7,
+        childAspectRatio: 2.0,
+        children: [for (final k in _keys) _key(k)],
+      ),
+    );
+  }
+
+  Widget _key(String k) {
+    if (k.isEmpty) return const SizedBox.shrink();
+    final isDone = k == '✓';
+    final isBksp = k == '⌫';
+    final digit = k != '✓' && k != '·' && k != '.';
+    return Material(
+      color: isDone
+          ? (onDone == null ? AppColors.fillStrong : AppColors.green)
+          : isBksp
+              ? AppColors.fill
+              : AppColors.surface,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(11),
+        onTap: isDone
+            ? onDone
+            : () => onTap(digit ? k : (isBksp ? '⌫' : '')),
+        child: Container(
+          height: 46,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            border: (isDone || isBksp) ? null : Border.all(color: AppColors.hairline),
+          ),
+          child: Text(k,
+              style: AppType.sans(isDone ? 17 : (isBksp ? 16 : 20),
+                  weight: isDone ? FontWeight.w600 : FontWeight.w500,
+                  color: isDone ? AppColors.textOnInk : (isBksp ? AppColors.neutralFg : AppColors.textPrimary))),
+        ),
+      ),
+    );
+  }
+}

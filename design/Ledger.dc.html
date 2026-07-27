@@ -1,0 +1,1596 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet"><style>
+body{margin:0;background:#222320;font-family:'DM Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+a{color:#8FBF9F;text-decoration:none}a:hover{color:#B9D9C4}
+.num{font-feature-settings:"tnum" 1,"lnum" 1}
+@keyframes shimmer{0%{opacity:.45}50%{opacity:.9}100%{opacity:.45}}
+@keyframes popin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes sheetup{from{transform:translateY(100%)}to{transform:none}}
+.sk{animation:shimmer 1.4s ease-in-out infinite}
+::-webkit-scrollbar{width:0px;height:0px}
+</style></helmet>
+<div style="display:flex;align-items:flex-start;gap:0;min-height:100vh">
+
+  <aside style="width:262px;flex:none;position:sticky;top:0;height:100vh;overflow:auto;padding:26px 18px 40px;background:#1B1C19;border-right:1px solid rgba(255,255,255,.07)">
+    <div style="font:600 13px/1.3 'DM Sans';color:#F2F1EC;letter-spacing:.01em">Ledger</div>
+    <div style="font:400 11px/1.5 'DM Sans';color:rgba(242,241,236,.45);margin-top:3px">Manual money tracker · iOS reference<br>Android deltas annotated</div>
+    <div style="height:1px;background:rgba(255,255,255,.08);margin:18px 0"></div>
+    <sc-for list="{{ nav }}" as="g" hint-placeholder-count="4">
+      <div style="margin-bottom:16px">
+        <div style="font:600 9.5px/1 'DM Sans';letter-spacing:.14em;text-transform:uppercase;color:rgba(242,241,236,.35);margin-bottom:7px">{{ g.group }}</div>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <sc-for list="{{ g.items }}" as="it" hint-placeholder-count="3">
+            <div onClick="{{ it.go }}" style="{{ it.style }}" style-hover="background:rgba(255,255,255,.07);color:#F2F1EC">{{ it.label }}</div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-for>
+  </aside>
+
+  <main style="flex:1;min-width:0;display:flex;gap:34px;padding:34px 34px 60px;align-items:flex-start;justify-content:center">
+    <div style="flex:none">
+      <x-import component-from-global-scope="IOSDevice" from="./ios-frame.jsx" hint-size="402px,874px">
+
+        <sc-if value="{{ isLock }}" hint-placeholder-val="{{ true }}">
+          <div style="min-height:874px;background:#15170F;display:flex;flex-direction:column;justify-content:space-between;padding:120px 32px 60px">
+            <div>
+              <div style="width:46px;height:46px;border-radius:13px;background:#1F5D3F;display:flex;align-items:center;justify-content:center;font:700 19px 'DM Sans';color:#EAF3EC">L</div>
+              <div style="font:400 40px/1.05 'Instrument Serif';color:#F2F1EC;margin-top:26px">Ledger is locked</div>
+              <div style="font:400 14px/1.6 'DM Sans';color:rgba(242,241,236,.55);margin-top:12px;max-width:280px">Unlock with Face ID to view balances. Your data stays on this device.</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <div onClick="{{ unlock }}" style="height:52px;border-radius:14px;background:#1F5D3F;color:#EAF3EC;font:600 15px 'DM Sans';display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer" style-hover="background:#256B49">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#EAF3EC" stroke-width="1.8"><path d="M4 8V6a2 2 0 0 1 2-2h2M20 8V6a2 2 0 0 0-2-2h-2M4 16v2a2 2 0 0 0 2 2h2M20 16v2a2 2 0 0 1-2 2h-2M9 10v1M15 10v1M9 15c1.8 1.3 4.2 1.3 6 0"/></svg>
+                Unlock with Face ID
+              </div>
+              <div onClick="{{ unlock }}" style="height:48px;border-radius:14px;border:1px solid rgba(242,241,236,.18);color:rgba(242,241,236,.8);font:500 14px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:rgba(255,255,255,.05)">Use passcode instead</div>
+              <div style="font:400 11.5px/1.5 'DM Sans';color:rgba(242,241,236,.35);text-align:center">Face ID is performed by iOS. Ledger never receives or stores biometric data.</div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isHome }}" hint-placeholder-val="{{ true }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px 4px">
+              <div>
+                <div style="font:500 12px/1 'DM Sans';color:#8A8D84;letter-spacing:.02em">Saturday, 26 July</div>
+                <div style="font:600 19px/1.3 'DM Sans';color:#171814;margin-top:3px">Good evening, Aarav</div>
+              </div>
+              <div style="display:flex;gap:8px">
+                <div onClick="{{ toggleHidden }}" title="Hide amounts" style="width:38px;height:38px;border-radius:11px;background:#fff;border:1px solid rgba(23,24,20,.09);display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#EDECE6">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4C4F47" stroke-width="1.7"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+                </div>
+                <div onClick="{{ goMore }}" style="width:38px;height:38px;border-radius:11px;background:#fff;border:1px solid rgba(23,24,20,.09);display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#EDECE6">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#4C4F47" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.5 5.5l-2 2M7.5 16.5l-2 2M18.5 18.5l-2-2M7.5 7.5l-2-2"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <div style="padding:16px 20px 0">
+              <div style="background:#15170F;border-radius:20px;padding:20px 20px 18px;color:#F2F1EC">
+                <div style="display:flex;align-items:center;gap:6px">
+                  <div style="font:500 11.5px/1 'DM Sans';color:rgba(242,241,236,.55);letter-spacing:.06em;text-transform:uppercase">Net worth</div>
+                  <div style="font:500 10px/1 'DM Sans';color:rgba(242,241,236,.4)">· manual</div>
+                </div>
+                <div class="num" style="font:400 46px/1.05 'Instrument Serif';margin-top:9px;letter-spacing:-.01em">{{ nwStr }}</div>
+                <div style="display:flex;align-items:center;gap:7px;margin-top:8px">
+                  <span style="display:inline-flex;align-items:center;gap:4px;background:rgba(143,191,159,.16);color:#9FD0AF;font:600 11.5px 'DM Sans';padding:4px 8px;border-radius:7px;white-space:nowrap">▲ +₹70,560</span>
+                  <span style="font:400 11.5px 'DM Sans';color:rgba(242,241,236,.5)">this month</span>
+                </div>
+                <div style="display:flex;gap:10px;margin-top:18px">
+                  <div style="flex:1;background:rgba(255,255,255,.06);border-radius:13px;padding:11px 12px">
+                    <div style="font:500 10.5px/1 'DM Sans';color:rgba(242,241,236,.5);letter-spacing:.04em;text-transform:uppercase">Assets</div>
+                    <div class="num" style="font:600 16px/1.2 'DM Sans';margin-top:6px">{{ assetsStr }}</div>
+                  </div>
+                  <div style="flex:1;background:rgba(255,255,255,.06);border-radius:13px;padding:11px 12px">
+                    <div style="font:500 10.5px/1 'DM Sans';color:rgba(242,241,236,.5);letter-spacing:.04em;text-transform:uppercase">Card debt</div>
+                    <div class="num" style="font:600 16px/1.2 'DM Sans';margin-top:6px;color:#E9A895">− {{ liabStr }}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <sc-if value="{{ overdue }}" hint-placeholder-val="{{ true }}">
+              <div onClick="{{ goCard }}" style="margin:14px 20px 0;background:#FBEFEB;border:1px solid rgba(168,64,44,.22);border-radius:14px;padding:13px 14px;display:flex;gap:11px;align-items:flex-start;cursor:pointer">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A8402C" stroke-width="1.8" style="flex:none;margin-top:1px"><path d="M12 8.5v5M12 16.8v.2"/><circle cx="12" cy="12" r="9"/></svg>
+                <div style="flex:1">
+                  <div style="font:600 13px/1.3 'DM Sans';color:#8C3423">Amex statement overdue by 4 days</div>
+                  <div class="num" style="font:400 12px/1.4 'DM Sans';color:#96574A;margin-top:2px">₹84,200 was due on 22 Jul · tap to record a payment</div>
+                </div>
+              </div>
+            </sc-if>
+
+            <div style="padding:16px 20px 0">
+              <div style="display:flex;gap:8px">
+                <sc-for list="{{ quick }}" as="q" hint-placeholder-count="4">
+                  <div onClick="{{ q.go }}" style="flex:1;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:14px;padding:11px 8px 10px;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;min-height:70px;justify-content:center" style-hover="background:#EDECE6">
+                    <div style="{{ q.dot }}">{{ q.glyph }}</div>
+                    <div style="font:500 10.5px/1.2 'DM Sans';color:#4C4F47;text-align:center">{{ q.label }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+
+            <div style="padding:24px 20px 0">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
+                <div style="font:600 14px/1 'DM Sans';color:#171814">This month</div>
+                <div onClick="{{ goStats }}" style="font:500 12px/1 'DM Sans';color:#1F5D3F;cursor:pointer">Statistics →</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:16px">
+                <div style="display:flex;gap:16px">
+                  <div style="flex:1">
+                    <div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:3px;background:#1F5D3F"></span><span style="font:500 11.5px 'DM Sans';color:#6B6E66">Income</span></div>
+                    <div class="num" style="font:600 17px/1.2 'DM Sans';color:#171814;margin-top:5px">{{ incStr }}</div>
+                  </div>
+                  <div style="width:1px;background:rgba(23,24,20,.08)"></div>
+                  <div style="flex:1">
+                    <div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:3px;background:#A8402C"></span><span style="font:500 11.5px 'DM Sans';color:#6B6E66">Spending</span></div>
+                    <div class="num" style="font:600 17px/1.2 'DM Sans';color:#171814;margin-top:5px">{{ spdStr }}</div>
+                  </div>
+                </div>
+                <div style="margin-top:14px;height:9px;border-radius:5px;background:#EDECE6;overflow:hidden;display:flex">
+                  <div style="width:53%;background:#1F5D3F"></div>
+                  <div style="width:47%;background:#C9836F"></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-top:9px">
+                  <div style="font:400 11.5px 'DM Sans';color:#6B6E66">Savings rate <strong style="color:#171814;font-weight:600">53%</strong></div>
+                  <div class="num" style="font:400 11.5px 'DM Sans';color:#6B6E66">Cash flow <strong style="color:#1F5D3F;font-weight:600">+₹70,560</strong></div>
+                </div>
+              </div>
+            </div>
+
+            <div style="padding:24px 20px 0">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
+                <div style="font:600 14px/1 'DM Sans';color:#171814">Accounts</div>
+                <div onClick="{{ goAccounts }}" style="font:500 12px/1 'DM Sans';color:#1F5D3F;cursor:pointer">{{ acctCount }}</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ homeAccounts }}" as="a" hint-placeholder-count="4">
+                  <div onClick="{{ a.go }}" style="{{ a.rowStyle }}" style-hover="background:#FAF9F5">
+                    <div style="{{ a.badge }}">{{ a.initial }}</div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ a.name }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ a.sub }}</div>
+                    </div>
+                    <div style="text-align:right">
+                      <div class="num" style="{{ a.amtStyle }}">{{ a.amt }}</div>
+                      <div style="font:400 10.5px/1.3 'DM Sans';color:#A0A398;margin-top:2px">{{ a.meta }}</div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+
+            <div style="padding:24px 20px 0">
+              <div style="font:600 14px/1 'DM Sans';color:#171814;margin-bottom:10px">Coming up</div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <sc-for list="{{ upcoming }}" as="u" hint-placeholder-count="3">
+                  <div onClick="{{ goRecurring }}" style="{{ u.card }}" style-hover="background:#FAF9F5">
+                    <div style="width:36px;flex:none;text-align:center">
+                      <div style="font:600 15px/1 'DM Sans';color:#171814">{{ u.day }}</div>
+                      <div style="font:500 9.5px/1.2 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.06em">{{ u.mon }}</div>
+                    </div>
+                    <div style="width:1px;align-self:stretch;background:rgba(23,24,20,.08)"></div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13px/1.3 'DM Sans';color:#171814">{{ u.title }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ u.meta }}</div>
+                    </div>
+                    <div class="num" style="font:600 13.5px 'DM Sans';color:#171814">{{ u.amt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+
+            <div style="padding:24px 20px 0">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
+                <div style="font:600 14px/1 'DM Sans';color:#171814">Recent</div>
+                <div onClick="{{ goTxns }}" style="font:500 12px/1 'DM Sans';color:#1F5D3F;cursor:pointer">History →</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ recent }}" as="t" hint-placeholder-count="4">
+                  <div onClick="{{ t.go }}" style="{{ t.rowStyle }}" style-hover="background:#FAF9F5">
+                    <div style="{{ t.icon }}">{{ t.glyph }}</div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.title }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.meta }}</div>
+                    </div>
+                    <div class="num" style="{{ t.amtStyle }}">{{ t.amt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isAccounts }}" hint-placeholder-val="{{ true }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="padding:0 20px">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <div style="font:600 26px/1.2 'DM Sans';color:#171814">Accounts</div>
+                <div onClick="{{ goAddAccount }}" style="height:36px;padding:0 13px;border-radius:11px;background:#15170F;color:#F2F1EC;font:600 12.5px 'DM Sans';display:flex;align-items:center;gap:6px;cursor:pointer" style-hover="background:#282B22">+ Add</div>
+              </div>
+              <div style="margin-top:14px;height:40px;border-radius:12px;background:#fff;border:1px solid rgba(23,24,20,.09);display:flex;align-items:center;gap:9px;padding:0 12px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#A0A398" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+                <span style="font:400 13.5px 'DM Sans';color:#A0A398">Search accounts</span>
+              </div>
+              <div style="display:flex;gap:7px;margin-top:12px;overflow:auto;padding-bottom:2px">
+                <sc-for list="{{ acctFilters }}" as="f" hint-placeholder-count="4">
+                  <div onClick="{{ f.go }}" style="{{ f.style }}">{{ f.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:18px 20px 0;display:flex;flex-direction:column;gap:18px">
+              <sc-for list="{{ acctGroups }}" as="g" hint-placeholder-count="3">
+                <div>
+                  <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:9px">
+                    <div style="font:600 10px/1 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84">{{ g.title }}</div>
+                    <div class="num" style="font:500 11.5px/1 'DM Sans';color:#6B6E66">{{ g.total }}</div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:9px">
+                    <sc-for list="{{ g.items }}" as="a" hint-placeholder-count="2">
+                      <div onClick="{{ a.go }}" style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:14px;cursor:pointer" style-hover="border-color:rgba(23,24,20,.2)">
+                        <div style="display:flex;gap:12px;align-items:flex-start">
+                          <div style="{{ a.badge }}">{{ a.initial }}</div>
+                          <div style="flex:1;min-width:0">
+                            <div style="font:600 14px/1.3 'DM Sans';color:#171814">{{ a.name }}</div>
+                            <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ a.type }} · {{ a.sub }}</div>
+                          </div>
+                          <div style="text-align:right">
+                            <div class="num" style="{{ a.amtStyle }}">{{ a.amt }}</div>
+                            <div style="font:400 10.5px/1.3 'DM Sans';color:#A0A398;margin-top:2px">{{ a.meta }}</div>
+                          </div>
+                        </div>
+                        <sc-if value="{{ a.util }}" hint-placeholder-val="{{ true }}">
+                          <div style="margin-top:12px">
+                            <div style="height:6px;border-radius:3px;background:#EDECE6;overflow:hidden"><div style="{{ a.utilBar }}"></div></div>
+                            <div style="display:flex;justify-content:space-between;margin-top:6px">
+                              <span class="num" style="font:400 10.5px 'DM Sans';color:#8A8D84">{{ a.utilLabel }}</span>
+                              <span class="num" style="font:400 10.5px 'DM Sans';color:#8A8D84">{{ a.availLabel }}</span>
+                            </div>
+                          </div>
+                        </sc-if>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-for>
+              <div onClick="{{ goArchived }}" style="border:1px dashed rgba(23,24,20,.18);border-radius:14px;padding:13px;text-align:center;font:500 12.5px 'DM Sans';color:#6B6E66;cursor:pointer" style-hover="background:#EDECE6">Archived accounts (2)</div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isAcct }}" hint-placeholder-val="{{ true }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px">
+              <div onClick="{{ goAccounts }}" style="display:flex;align-items:center;gap:5px;font:500 14px 'DM Sans';color:#1F5D3F;cursor:pointer"><span style="font-size:17px;line-height:1">‹</span> Accounts</div>
+              <div style="display:flex;gap:14px;font:500 13.5px 'DM Sans';color:#1F5D3F">
+                <span style="cursor:pointer">Edit</span>
+                <span style="cursor:pointer">···</span>
+              </div>
+            </div>
+            <div style="padding:18px 20px 0">
+              <div style="display:flex;gap:13px;align-items:center">
+                <div style="width:44px;height:44px;border-radius:13px;background:#E4EAF6;color:#2A4A7C;font:700 16px 'DM Sans';display:flex;align-items:center;justify-content:center">H</div>
+                <div>
+                  <div style="font:600 18px/1.2 'DM Sans';color:#171814">HDFC Bank</div>
+                  <div style="font:400 11.5px 'DM Sans';color:#8A8D84;margin-top:2px">Bank · 3 sub-accounts · in net worth</div>
+                </div>
+              </div>
+              <div class="num" style="font:400 40px/1.1 'Instrument Serif';color:#171814;margin-top:18px">{{ hdfcTotal }}</div>
+              <div style="display:flex;align-items:center;gap:7px;margin-top:6px">
+                <span style="font:400 11.5px 'DM Sans';color:#8A8D84">Last updated 24 Jul, 9:12 pm · manual</span>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:16px">
+                <div onClick="{{ goBalanceUpdate }}" style="flex:1;height:42px;border-radius:12px;background:#15170F;color:#F2F1EC;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#282B22">Update balance</div>
+                <div onClick="{{ goAdd }}" style="flex:1;height:42px;border-radius:12px;background:#fff;border:1px solid rgba(23,24,20,.14);color:#171814;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#EDECE6">Add transaction</div>
+              </div>
+            </div>
+            <div style="padding:26px 20px 0">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
+                <div style="font:600 14px 'DM Sans';color:#171814">Sub-accounts</div>
+                <div style="font:500 12px 'DM Sans';color:#1F5D3F;cursor:pointer">Manage</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ hdfcSubs }}" as="s" hint-placeholder-count="3">
+                  <div onClick="{{ goBalanceUpdate }}" style="{{ s.rowStyle }}" style-hover="background:#FAF9F5">
+                    <div style="flex:1">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814">{{ s.name }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ s.meta }}</div>
+                    </div>
+                    <div class="num" style="font:600 14px 'DM Sans';color:#171814">{{ s.amt }}</div>
+                    <span style="font:400 16px;color:#C6C9BE;margin-left:9px">›</span>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:24px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">This month at HDFC</div>
+              <div style="display:flex;gap:9px">
+                <div style="flex:1;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:14px;padding:13px">
+                  <div style="font:500 10.5px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.05em">In</div>
+                  <div class="num" style="font:600 15px 'DM Sans';color:#1F5D3F;margin-top:5px">+₹1,32,400</div>
+                </div>
+                <div style="flex:1;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:14px;padding:13px">
+                  <div style="font:500 10.5px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.05em">Out</div>
+                  <div class="num" style="font:600 15px 'DM Sans';color:#A8402C;margin-top:5px">−₹79,830</div>
+                </div>
+              </div>
+              <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:9px">Out includes ₹43,500 of transfers, which are excluded from spending analytics.</div>
+            </div>
+            <div style="padding:24px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Recent activity</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ hdfcTxns }}" as="t" hint-placeholder-count="4">
+                  <div onClick="{{ t.go }}" style="{{ t.rowStyle }}" style-hover="background:#FAF9F5">
+                    <div style="{{ t.icon }}">{{ t.glyph }}</div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814">{{ t.title }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ t.meta }}</div>
+                    </div>
+                    <div class="num" style="{{ t.amtStyle }}">{{ t.amt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isAdd }}" hint-placeholder-val="{{ true }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 0;display:flex;flex-direction:column">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px 14px">
+              <div onClick="{{ goHome }}" style="font:500 14px 'DM Sans';color:#6B6E66;cursor:pointer">Cancel</div>
+              <div style="font:600 15px 'DM Sans';color:#171814">New transaction</div>
+              <div onClick="{{ save }}" style="{{ saveStyle }}">Save</div>
+            </div>
+            <div style="padding:0 20px">
+              <div style="display:flex;background:#EAE9E3;border-radius:12px;padding:3px">
+                <sc-for list="{{ types }}" as="t" hint-placeholder-count="3">
+                  <div onClick="{{ t.go }}" style="{{ t.style }}">{{ t.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:26px 20px 0;text-align:center">
+              <div style="font:500 11px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.1em">{{ amtLabel }}</div>
+              <div class="num" style="{{ amtStyle }}">{{ amtDisplay }}</div>
+              <div style="font:400 11.5px 'DM Sans';color:#8A8D84;margin-top:4px">{{ amtHelp }}</div>
+            </div>
+            <div style="padding:20px 20px 0;display:flex;flex-direction:column;gap:9px">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <div style="display:flex;align-items:center;gap:10px;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07)">
+                  <div style="width:64px;font:500 12px 'DM Sans';color:#8A8D84;flex:none">Title</div>
+                  <div style="flex:1;font:500 13.5px 'DM Sans';color:#171814">{{ titleVal }}<span style="color:#1F5D3F">|</span></div>
+                </div>
+                <div onClick="{{ openAcctSheet }}" style="display:flex;align-items:center;gap:10px;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07);cursor:pointer" style-hover="background:#FAF9F5">
+                  <div style="width:64px;font:500 12px 'DM Sans';color:#8A8D84;flex:none">{{ fromLabel }}</div>
+                  <div style="flex:1;font:500 13.5px 'DM Sans';color:#171814">{{ fromVal }}</div>
+                  <span style="font:400 16px;color:#C6C9BE">›</span>
+                </div>
+                <sc-if value="{{ showTo }}" hint-placeholder-val="{{ false }}">
+                  <div onClick="{{ openAcctSheet }}" style="display:flex;align-items:center;gap:10px;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07);cursor:pointer" style-hover="background:#FAF9F5">
+                    <div style="width:64px;font:500 12px 'DM Sans';color:#8A8D84;flex:none">To</div>
+                    <div style="flex:1;font:500 13.5px 'DM Sans';color:#171814">{{ toVal }}</div>
+                    <span style="font:400 16px;color:#C6C9BE">›</span>
+                  </div>
+                </sc-if>
+                <div onClick="{{ openTagSheet }}" style="display:flex;align-items:center;gap:10px;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07);cursor:pointer" style-hover="background:#FAF9F5">
+                  <div style="width:64px;font:500 12px 'DM Sans';color:#8A8D84;flex:none">Tag</div>
+                  <div style="flex:1"><span style="{{ tagChip }}">{{ tagVal }}</span></div>
+                  <span style="font:400 16px;color:#C6C9BE">›</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;padding:13px 14px">
+                  <div style="width:64px;font:500 12px 'DM Sans';color:#8A8D84;flex:none">Date</div>
+                  <div style="flex:1;font:500 13.5px 'DM Sans';color:#171814">Today, 26 Jul 2026</div>
+                  <span style="font:400 16px;color:#C6C9BE">›</span>
+                </div>
+              </div>
+              <sc-if value="{{ cardNote }}" hint-placeholder-val="{{ false }}">
+                <div style="background:#FBF3E2;border:1px solid rgba(138,90,18,.2);border-radius:13px;padding:11px 13px;display:flex;gap:9px">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A5A12" stroke-width="1.9" style="flex:none;margin-top:1px"><path d="M12 8v5M12 16.6v.2"/><circle cx="12" cy="12" r="9"/></svg>
+                  <div style="font:400 11.5px/1.45 'DM Sans';color:#7A5211">This is a card spend. ICICI Credit Card outstanding will increase to <strong style="font-weight:600">₹33,910</strong> and available credit will drop to ₹1,66,090. Paying the bill later is recorded as a transfer.</div>
+                </div>
+              </sc-if>
+              <div style="display:flex;gap:8px">
+                <div style="flex:1;height:42px;border-radius:12px;background:#fff;border:1px solid rgba(23,24,20,.11);display:flex;align-items:center;justify-content:center;gap:7px;font:500 12.5px 'DM Sans';color:#4C4F47;cursor:pointer" style-hover="background:#EDECE6">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4C4F47" stroke-width="1.7"><path d="M4 8.5h3l1.6-2.2h6.8L17 8.5h3v10H4z"/><circle cx="12" cy="13" r="3"/></svg>Attach bill
+                </div>
+                <div style="flex:1;height:42px;border-radius:12px;background:#fff;border:1px solid rgba(23,24,20,.11);display:flex;align-items:center;justify-content:center;gap:7px;font:500 12.5px 'DM Sans';color:#4C4F47;cursor:pointer" style-hover="background:#EDECE6">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4C4F47" stroke-width="1.7"><path d="M17 2.5v6M14 5.5h6"/><path d="M3.5 12a8.5 8.5 0 1 0 8.5-8.5"/></svg>Repeat
+                </div>
+              </div>
+            </div>
+            <div style="flex:1"></div>
+            <div style="background:#EAE9E3;border-top:1px solid rgba(23,24,20,.09);padding:9px 6px 30px;margin-top:22px">
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:7px">
+                <sc-for list="{{ keys }}" as="k" hint-placeholder-count="16">
+                  <div onClick="{{ k.go }}" style="{{ k.style }}">{{ k.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isTxns }}" hint-placeholder-val="{{ true }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="padding:0 20px">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <div style="font:600 26px/1.2 'DM Sans';color:#171814">Transactions</div>
+                <div style="display:flex;gap:8px">
+                  <div style="width:36px;height:36px;border-radius:11px;background:#fff;border:1px solid rgba(23,24,20,.09);display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#EDECE6"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4C4F47" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg></div>
+                  <div style="width:36px;height:36px;border-radius:11px;background:#15170F;display:flex;align-items:center;justify-content:center;cursor:pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F2F1EC" stroke-width="1.9"><path d="M3 6h18M6 12h12M10 18h4"/></svg></div>
+                </div>
+              </div>
+              <div style="display:flex;gap:7px;margin-top:13px;overflow:auto">
+                <sc-for list="{{ txnFilters }}" as="f" hint-placeholder-count="4">
+                  <div onClick="{{ f.go }}" style="{{ f.style }}">{{ f.label }}</div>
+                </sc-for>
+              </div>
+              <div style="margin-top:14px;background:#15170F;border-radius:15px;padding:14px 15px;display:flex;justify-content:space-between;align-items:center">
+                <div>
+                  <div style="font:500 10.5px 'DM Sans';color:rgba(242,241,236,.55);text-transform:uppercase;letter-spacing:.07em">July 2026 · loaded so far</div>
+                  <div class="num" style="font:600 15px 'DM Sans';color:#F2F1EC;margin-top:4px">{{ txnCount }}</div>
+                </div>
+                <div style="text-align:right">
+                  <div class="num" style="font:500 12px 'DM Sans';color:#9FD0AF">{{ txnIn }} in</div>
+                  <div class="num" style="font:500 12px 'DM Sans';color:#E9A895;margin-top:2px">{{ txnOut }} out</div>
+                </div>
+              </div>
+            </div>
+            <div style="padding:18px 20px 0;display:flex;flex-direction:column;gap:16px">
+              <sc-for list="{{ txnDays }}" as="d" hint-placeholder-count="4">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">
+                    <div style="font:600 11px 'DM Sans';color:#8A8D84;letter-spacing:.04em;text-transform:uppercase">{{ d.label }}</div>
+                    <div class="num" style="font:500 11px 'DM Sans';color:#8A8D84">{{ d.total }}</div>
+                  </div>
+                  <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                    <sc-for list="{{ d.items }}" as="t" hint-placeholder-count="2">
+                      <div onClick="{{ t.go }}" style="{{ t.rowStyle }}" style-hover="background:#FAF9F5">
+                        <div style="{{ t.icon }}">{{ t.glyph }}</div>
+                        <div style="flex:1;min-width:0">
+                          <div style="display:flex;align-items:center;gap:6px">
+                            <div style="font:500 13.5px/1.3 'DM Sans';color:#171814;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ t.title }}</div>
+                            <sc-if value="{{ t.flag }}" hint-placeholder-val="{{ false }}"><span style="{{ t.flagStyle }}">{{ t.flag }}</span></sc-if>
+                          </div>
+                          <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ t.meta }}</div>
+                        </div>
+                        <div class="num" style="{{ t.amtStyle }}">{{ t.amt }}</div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-for>
+              <div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 0 4px">
+                <div class="sk" style="width:14px;height:14px;border-radius:8px;border:2px solid #C6C9BE;border-top-color:#1F5D3F"></div>
+                <span style="font:400 11.5px 'DM Sans';color:#8A8D84">Loading older transactions…</span>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isOnboard }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px;display:flex;flex-direction:column">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:0 20px">
+              <div style="display:flex;gap:5px">
+                <span style="width:22px;height:3px;border-radius:2px;background:#1F5D3F"></span>
+                <span style="width:22px;height:3px;border-radius:2px;background:#1F5D3F"></span>
+                <span style="width:22px;height:3px;border-radius:2px;background:rgba(23,24,20,.14)"></span>
+                <span style="width:22px;height:3px;border-radius:2px;background:rgba(23,24,20,.14)"></span>
+              </div>
+              <div onClick="{{ goHome }}" style="font:500 13px 'DM Sans';color:#6B6E66;cursor:pointer">Skip</div>
+            </div>
+            <div style="padding:34px 24px 0">
+              <div style="font:400 34px/1.15 'Instrument Serif';color:#171814">Add your first account</div>
+              <div style="font:400 13.5px/1.6 'DM Sans';color:#6B6E66;margin-top:10px">Ledger keeps everything on this device. Nothing is sent to a bank or a server, so balances are yours to enter and correct.</div>
+            </div>
+            <div style="padding:24px 20px 0">
+              <div style="font:600 10px 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84;margin-bottom:9px">Account type</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px">
+                <div style="background:#fff;border:1.5px solid #1F5D3F;border-radius:14px;padding:13px">
+                  <div style="font:600 13px 'DM Sans';color:#171814">Bank</div>
+                  <div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:3px">Savings, FD, salary</div>
+                </div>
+                <div style="background:#fff;border:1px solid rgba(23,24,20,.1);border-radius:14px;padding:13px" style-hover="border-color:rgba(23,24,20,.24)">
+                  <div style="font:600 13px 'DM Sans';color:#171814">Cash</div>
+                  <div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:3px">Wallet, home cash</div>
+                </div>
+                <div style="background:#fff;border:1px solid rgba(23,24,20,.1);border-radius:14px;padding:13px" style-hover="border-color:rgba(23,24,20,.24)">
+                  <div style="font:600 13px 'DM Sans';color:#171814">Investment</div>
+                  <div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:3px">Stocks, MF, bonds</div>
+                </div>
+                <div style="background:#fff;border:1px solid rgba(23,24,20,.1);border-radius:14px;padding:13px" style-hover="border-color:rgba(23,24,20,.24)">
+                  <div style="font:600 13px 'DM Sans';color:#171814">Credit card</div>
+                  <div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:3px">Limit and billing cycle</div>
+                </div>
+              </div>
+            </div>
+            <div style="padding:20px 20px 0">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <div style="padding:12px 14px;border-bottom:1px solid rgba(23,24,20,.07)">
+                  <div style="font:500 10.5px 'DM Sans';color:#8A8D84">Account name</div>
+                  <div style="font:500 14px 'DM Sans';color:#171814;margin-top:3px">HDFC Bank<span style="color:#1F5D3F">|</span></div>
+                </div>
+                <div style="padding:12px 14px;border-bottom:1px solid rgba(23,24,20,.07);display:flex;justify-content:space-between;align-items:center">
+                  <div>
+                    <div style="font:500 10.5px 'DM Sans';color:#8A8D84">First sub-account</div>
+                    <div style="font:500 14px 'DM Sans';color:#171814;margin-top:3px">Savings</div>
+                  </div>
+                  <div class="num" style="font:600 14px 'DM Sans';color:#171814">₹1,24,500</div>
+                </div>
+                <div style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center">
+                  <div style="font:500 13px 'DM Sans';color:#1F5D3F;cursor:pointer">+ Add another sub-account</div>
+                  <div class="num" style="font:500 11.5px 'DM Sans';color:#8A8D84">Total ₹1,24,500</div>
+                </div>
+              </div>
+              <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:10px">Balances are entered by you. You can correct them any time from the account screen — corrections are not counted as income.</div>
+            </div>
+            <div style="flex:1"></div>
+            <div style="padding:0 20px">
+              <div onClick="{{ goHome }}" style="height:50px;border-radius:14px;background:#15170F;color:#F2F1EC;font:600 14.5px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#282B22">Save account</div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isCard }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px">
+              <div onClick="{{ goAccounts }}" style="display:flex;align-items:center;gap:5px;font:500 14px 'DM Sans';color:#1F5D3F;cursor:pointer"><span style="font-size:17px;line-height:1">‹</span> Accounts</div>
+              <div style="font:500 13.5px 'DM Sans';color:#1F5D3F;cursor:pointer">Edit card</div>
+            </div>
+            <div style="padding:16px 20px 0">
+              <div style="background:#15170F;border-radius:20px;padding:18px;color:#F2F1EC">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start">
+                  <div>
+                    <div style="font:600 14.5px 'DM Sans'">ICICI Credit Card</div>
+                    <div class="num" style="font:400 11.5px 'DM Sans';color:rgba(242,241,236,.5);margin-top:3px">•••• 4417 · Amazon Pay</div>
+                  </div>
+                  <span style="font:600 9.5px 'DM Sans';letter-spacing:.07em;text-transform:uppercase;background:rgba(233,168,149,.18);color:#E9A895;padding:4px 7px;border-radius:6px">Bill due</span>
+                </div>
+                <div style="font:500 10.5px 'DM Sans';color:rgba(242,241,236,.5);text-transform:uppercase;letter-spacing:.06em;margin-top:18px">Outstanding</div>
+                <div class="num" style="font:400 38px/1.1 'Instrument Serif';margin-top:4px">₹31,450</div>
+                <div style="margin-top:16px;height:7px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden"><div style="height:100%;width:16%;background:#E9A895;border-radius:4px"></div></div>
+                <div style="display:flex;justify-content:space-between;margin-top:8px">
+                  <span class="num" style="font:400 11.5px 'DM Sans';color:rgba(242,241,236,.6)">16% utilised · limit ₹2,00,000</span>
+                  <span class="num" style="font:600 11.5px 'DM Sans';color:#9FD0AF">₹1,68,550 available</span>
+                </div>
+              </div>
+            </div>
+            <div style="padding:14px 20px 0;display:flex;gap:8px">
+              <div onClick="{{ goAdd }}" style="flex:1;height:44px;border-radius:12px;background:#1F5D3F;color:#EAF3EC;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#256B49">Record payment</div>
+              <div onClick="{{ goStatements }}" style="flex:1;height:44px;border-radius:12px;background:#fff;border:1px solid rgba(23,24,20,.14);color:#171814;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#EDECE6">Statements</div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Current cycle</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="display:flex;justify-content:space-between;align-items:baseline">
+                  <div>
+                    <div style="font:500 11.5px 'DM Sans';color:#8A8D84">19 Jul – 18 Aug · 23 days left</div>
+                    <div class="num" style="font:600 20px 'DM Sans';color:#171814;margin-top:5px">₹12,380</div>
+                    <div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:3px">spent in this cycle · 6 transactions</div>
+                  </div>
+                  <div style="text-align:right">
+                    <div style="font:500 11px 'DM Sans';color:#8A8D84">Statement on</div>
+                    <div style="font:600 13px 'DM Sans';color:#171814;margin-top:3px">18 Aug</div>
+                    <div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:6px">Due 5 Sep</div>
+                  </div>
+                </div>
+                <div style="height:1px;background:rgba(23,24,20,.07);margin:14px 0"></div>
+                <div style="font:400 11.5px/1.5 'DM Sans';color:#8A8D84">This cycle is not yet billed. On 18 Aug it is frozen as a statement and a new cycle starts — your credit limit does not change.</div>
+              </div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+                <div style="font:600 14px 'DM Sans';color:#171814">Statement due now</div>
+                <div onClick="{{ goStatement }}" style="font:500 12px 'DM Sans';color:#1F5D3F;cursor:pointer">Details →</div>
+              </div>
+              <div onClick="{{ goStatement }}" style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px;cursor:pointer" style-hover="border-color:rgba(23,24,20,.2)">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <div>
+                    <div style="font:600 13.5px 'DM Sans';color:#171814">19 Jun – 18 Jul</div>
+                    <div style="font:400 11.5px 'DM Sans';color:#8A8D84;margin-top:3px">Due 5 Aug · in 10 days</div>
+                  </div>
+                  <span style="font:600 9.5px 'DM Sans';letter-spacing:.06em;text-transform:uppercase;background:#FBF3E2;color:#8A5A12;padding:4px 8px;border-radius:6px">Partially paid</span>
+                </div>
+                <div style="display:flex;gap:10px;margin-top:14px">
+                  <div style="flex:1"><div style="font:500 10.5px 'DM Sans';color:#8A8D84">Statement</div><div class="num" style="font:600 14px 'DM Sans';color:#171814;margin-top:3px">₹37,770</div></div>
+                  <div style="flex:1"><div style="font:500 10.5px 'DM Sans';color:#8A8D84">Paid</div><div class="num" style="font:600 14px 'DM Sans';color:#1F5D3F;margin-top:3px">₹18,500</div></div>
+                  <div style="flex:1"><div style="font:500 10.5px 'DM Sans';color:#8A8D84">Remaining</div><div class="num" style="font:600 14px 'DM Sans';color:#A8402C;margin-top:3px">₹19,270</div></div>
+                </div>
+              </div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Card transactions</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ cardTxns }}" as="t" hint-placeholder-count="4">
+                  <div onClick="{{ t.go }}" style="{{ t.rowStyle }}" style-hover="background:#FAF9F5">
+                    <div style="{{ t.icon }}">{{ t.glyph }}</div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814">{{ t.title }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ t.meta }}</div>
+                    </div>
+                    <div class="num" style="{{ t.amtStyle }}">{{ t.amt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isStatements }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px">
+              <div onClick="{{ goCard }}" style="display:flex;align-items:center;gap:5px;font:500 14px 'DM Sans';color:#1F5D3F;cursor:pointer"><span style="font-size:17px;line-height:1">‹</span> ICICI Card</div>
+            </div>
+            <div style="padding:14px 20px 0">
+              <div style="font:600 26px/1.2 'DM Sans';color:#171814">Statements</div>
+              <div style="font:400 12px/1.5 'DM Sans';color:#8A8D84;margin-top:5px">Each statement is frozen on the generation day and cannot be edited afterwards.</div>
+            </div>
+            <div style="padding:18px 20px 0;display:flex;flex-direction:column;gap:9px">
+              <div style="background:#fff;border:1px dashed rgba(23,24,20,.2);border-radius:16px;padding:14px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <div><div style="font:600 13.5px 'DM Sans';color:#171814">19 Jul – 18 Aug</div><div style="font:400 11.5px 'DM Sans';color:#8A8D84;margin-top:3px">Open cycle · bills on 18 Aug</div></div>
+                  <div class="num" style="font:600 15px 'DM Sans';color:#171814">₹12,380</div>
+                </div>
+              </div>
+              <sc-for list="{{ statements }}" as="s" hint-placeholder-count="4">
+                <div onClick="{{ goStatement }}" style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:14px;cursor:pointer" style-hover="border-color:rgba(23,24,20,.2)">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div>
+                      <div style="font:600 13.5px 'DM Sans';color:#171814">{{ s.period }}</div>
+                      <div style="font:400 11.5px 'DM Sans';color:#8A8D84;margin-top:3px">{{ s.meta }}</div>
+                    </div>
+                    <div style="text-align:right">
+                      <div class="num" style="font:600 15px 'DM Sans';color:#171814">{{ s.amt }}</div>
+                      <span style="{{ s.chip }}">{{ s.status }}</span>
+                    </div>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isStatement }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px">
+              <div onClick="{{ goStatements }}" style="display:flex;align-items:center;gap:5px;font:500 14px 'DM Sans';color:#1F5D3F;cursor:pointer"><span style="font-size:17px;line-height:1">‹</span> Statements</div>
+              <div style="font:500 13.5px 'DM Sans';color:#1F5D3F;cursor:pointer">···</div>
+            </div>
+            <div style="padding:14px 20px 0">
+              <span style="font:600 9.5px 'DM Sans';letter-spacing:.06em;text-transform:uppercase;background:#FBF3E2;color:#8A5A12;padding:4px 8px;border-radius:6px">Partially paid</span>
+              <div style="font:600 22px/1.25 'DM Sans';color:#171814;margin-top:10px">19 Jun – 18 Jul 2026</div>
+              <div style="font:400 12px 'DM Sans';color:#8A8D84;margin-top:4px">Generated 18 Jul · due 5 Aug 2026</div>
+            </div>
+            <div style="padding:18px 20px 0">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:16px">
+                <div style="display:flex;justify-content:space-between;padding-bottom:11px">
+                  <span style="font:400 13px 'DM Sans';color:#6B6E66">Statement amount</span>
+                  <span class="num" style="font:500 13.5px 'DM Sans';color:#171814">₹37,770</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding-bottom:11px">
+                  <span style="font:400 13px 'DM Sans';color:#6B6E66">Payment · 21 Jul, HDFC Savings</span>
+                  <span class="num" style="font:500 13.5px 'DM Sans';color:#1F5D3F">− ₹18,500</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding-bottom:11px">
+                  <span style="font:400 13px 'DM Sans';color:#6B6E66">Refund · Myntra return</span>
+                  <span class="num" style="font:500 13.5px 'DM Sans';color:#8A5A12">− ₹1,299</span>
+                </div>
+                <div style="height:1px;background:rgba(23,24,20,.09);margin-bottom:11px"></div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline">
+                  <span style="font:600 13.5px 'DM Sans';color:#171814">Remaining</span>
+                  <span class="num" style="font:600 19px 'DM Sans';color:#A8402C">₹17,971</span>
+                </div>
+                <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:8px">The refund reduced the balance but is not treated as a payment, so the statement stays partially paid.</div>
+              </div>
+            </div>
+            <div style="padding:14px 20px 0;display:flex;gap:8px">
+              <div onClick="{{ goAdd }}" style="flex:1;height:44px;border-radius:12px;background:#1F5D3F;color:#EAF3EC;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#256B49">Record payment</div>
+              <div onClick="{{ openMarkPaid }}" style="flex:1;height:44px;border-radius:12px;background:#fff;border:1px solid rgba(23,24,20,.14);color:#171814;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#EDECE6">Mark as paid</div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Included transactions · 14</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ stmtTxns }}" as="t" hint-placeholder-count="4">
+                  <div onClick="{{ t.go }}" style="{{ t.rowStyle }}" style-hover="background:#FAF9F5">
+                    <div style="{{ t.icon }}">{{ t.glyph }}</div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814">{{ t.title }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ t.meta }}</div>
+                    </div>
+                    <div class="num" style="{{ t.amtStyle }}">{{ t.amt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+              <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:10px">Editing or deleting a transaction that is part of a generated statement is blocked — record an adjustment on the current cycle instead.</div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isTxn }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px">
+              <div onClick="{{ goTxns }}" style="display:flex;align-items:center;gap:5px;font:500 14px 'DM Sans';color:#1F5D3F;cursor:pointer"><span style="font-size:17px;line-height:1">‹</span> Transactions</div>
+              <div style="font:500 13.5px 'DM Sans';color:#1F5D3F;cursor:pointer">Edit</div>
+            </div>
+            <div style="padding:24px 20px 0;text-align:center">
+              <div style="width:44px;height:44px;border-radius:14px;background:#FBEFEB;color:#A8402C;display:flex;align-items:center;justify-content:center;font:600 18px 'DM Sans';margin:0 auto">−</div>
+              <div style="font:500 11.5px 'DM Sans';color:#8A8D84;margin-top:12px;text-transform:uppercase;letter-spacing:.09em">Expense</div>
+              <div class="num" style="font:400 46px/1.1 'Instrument Serif';color:#171814;margin-top:4px">₹2,460</div>
+              <div style="font:600 15px 'DM Sans';color:#171814;margin-top:6px">BigBasket groceries</div>
+              <div style="font:400 12px 'DM Sans';color:#8A8D84;margin-top:3px">Today, 26 Jul 2026 · 7:42 pm</div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ txnFields }}" as="f" hint-placeholder-count="5">
+                  <div style="{{ f.row }}">
+                    <span style="font:400 12.5px 'DM Sans';color:#8A8D84">{{ f.k }}</span>
+                    <span style="font:500 13px 'DM Sans';color:#171814;text-align:right;max-width:200px">{{ f.v }}</span>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:16px 20px 0">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:14px">
+                <div style="font:600 12.5px 'DM Sans';color:#171814">Effect on balances</div>
+                <div style="display:flex;align-items:center;gap:11px;margin-top:11px">
+                  <div style="flex:1">
+                    <div style="font:400 11px 'DM Sans';color:#8A8D84">HDFC Bank · Savings</div>
+                    <div class="num" style="font:500 12.5px 'DM Sans';color:#171814;margin-top:2px">₹1,26,960 → ₹1,24,500</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:9px;margin-top:12px">
+                  <div style="flex:1;height:38px;border-radius:11px;background:#EDECE6;color:#4C4F47;font:600 12.5px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#E3E2DA">Duplicate</div>
+                  <div onClick="{{ openDelete }}" style="flex:1;height:38px;border-radius:11px;background:#FBEFEB;color:#A8402C;font:600 12.5px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer" style-hover="background:#F6E2DC">Delete</div>
+                </div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:14px;margin-top:10px;display:flex;gap:12px;align-items:center">
+                <div style="width:52px;height:64px;border-radius:9px;background:#EDECE6;display:flex;align-items:center;justify-content:center;font:400 10px 'DM Sans';color:#9A9D94;flex:none">Receipt</div>
+                <div style="flex:1">
+                  <div style="font:500 12.5px 'DM Sans';color:#171814">bigbasket-26jul.jpg</div>
+                  <div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:2px">Stored on device · 412 KB</div>
+                  <div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:6px">Description: "Weekly groceries, includes ₹180 delivery"</div>
+                </div>
+                <div style="font:500 12px 'DM Sans';color:#A8402C;cursor:pointer">Remove</div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isBalance }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px;display:flex;flex-direction:column">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px 14px">
+              <div onClick="{{ goAcct }}" style="font:500 14px 'DM Sans';color:#6B6E66;cursor:pointer">Cancel</div>
+              <div style="font:600 15px 'DM Sans';color:#171814">Update balance</div>
+              <div onClick="{{ goAcct }}" style="height:32px;padding:0 14px;border-radius:10px;background:#1F5D3F;color:#EAF3EC;font:600 13px 'DM Sans';display:flex;align-items:center;cursor:pointer">Save</div>
+            </div>
+            <div style="padding:6px 20px 0">
+              <div style="font:400 12.5px 'DM Sans';color:#8A8D84">HDFC Bank · Savings</div>
+              <div style="display:flex;align-items:baseline;gap:12px;margin-top:14px">
+                <div style="flex:1">
+                  <div style="font:500 10.5px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.06em">Recorded</div>
+                  <div class="num" style="font:600 17px 'DM Sans';color:#8A8D84;margin-top:5px">₹1,24,500</div>
+                  <div style="font:400 10.5px 'DM Sans';color:#A0A398;margin-top:3px">Updated 24 Jul, 9:12 pm</div>
+                </div>
+                <div style="font:400 18px 'DM Sans';color:#C6C9BE">→</div>
+                <div style="flex:1">
+                  <div style="font:500 10.5px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.06em">Actual now</div>
+                  <div class="num" style="font:600 22px 'DM Sans';color:#171814;margin-top:3px;border-bottom:2px solid #1F5D3F;padding-bottom:2px;display:inline-block">₹1,22,180</div>
+                </div>
+              </div>
+              <div style="margin-top:16px;background:#FBEFEB;border:1px solid rgba(168,64,44,.2);border-radius:13px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center">
+                <span style="font:500 12.5px 'DM Sans';color:#8C3423">Difference</span>
+                <span class="num" style="font:600 15px 'DM Sans';color:#8C3423">− ₹2,320</span>
+              </div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 10px 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84;margin-bottom:9px">How should this be treated?</div>
+              <div style="display:flex;flex-direction:column;gap:9px">
+                <div style="background:#fff;border:1.5px solid #1F5D3F;border-radius:15px;padding:14px;display:flex;gap:11px">
+                  <div style="width:18px;height:18px;border-radius:10px;border:5px solid #1F5D3F;flex:none;margin-top:1px"></div>
+                  <div>
+                    <div style="font:600 13px 'DM Sans';color:#171814">Balance correction</div>
+                    <div style="font:400 11.5px/1.5 'DM Sans';color:#6B6E66;margin-top:3px">Sets the stored balance to ₹1,22,180. Excluded from income and spending, so July spending stays ₹61,840.</div>
+                  </div>
+                </div>
+                <div style="background:#fff;border:1px solid rgba(23,24,20,.1);border-radius:15px;padding:14px;display:flex;gap:11px" style-hover="border-color:rgba(23,24,20,.24)">
+                  <div style="width:18px;height:18px;border-radius:10px;border:1.5px solid #C6C9BE;flex:none;margin-top:1px"></div>
+                  <div>
+                    <div style="font:600 13px 'DM Sans';color:#171814">Record as an expense</div>
+                    <div style="font:400 11.5px/1.5 'DM Sans';color:#6B6E66;margin-top:3px">Creates a ₹2,320 expense you can tag. July spending becomes ₹64,160 and appears in Statistics.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div style="padding:18px 20px 0">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <div style="display:flex;justify-content:space-between;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07)">
+                  <span style="font:400 12.5px 'DM Sans';color:#8A8D84">Effective date</span>
+                  <span style="font:500 13px 'DM Sans';color:#171814">Today, 26 Jul</span>
+                </div>
+                <div style="padding:13px 14px">
+                  <div style="font:400 12.5px 'DM Sans';color:#8A8D84">Note (optional)</div>
+                  <div style="font:500 13px 'DM Sans';color:#171814;margin-top:3px">ATM withdrawal I forgot to log<span style="color:#1F5D3F">|</span></div>
+                </div>
+              </div>
+            </div>
+            <div style="padding:18px 20px 0">
+              <div style="font:600 10px 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84;margin-bottom:9px">Adjustment history</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <div style="display:flex;justify-content:space-between;padding:11px 14px;border-bottom:1px solid rgba(23,24,20,.07)"><span style="font:400 12px 'DM Sans';color:#6B6E66">18 Jul · correction</span><span class="num" style="font:500 12.5px 'DM Sans';color:#1F5D3F">+₹320</span></div>
+                <div style="display:flex;justify-content:space-between;padding:11px 14px"><span style="font:400 12px 'DM Sans';color:#6B6E66">2 Jul · correction</span><span class="num" style="font:500 12.5px 'DM Sans';color:#A8402C">−₹1,150</span></div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isRecurring }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="padding:0 20px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <div style="font:600 26px/1.2 'DM Sans';color:#171814">Recurring</div>
+                <div style="height:36px;padding:0 13px;border-radius:11px;background:#15170F;color:#F2F1EC;font:600 12.5px 'DM Sans';display:flex;align-items:center;cursor:pointer">+ New</div>
+              </div>
+              <div style="font:400 12px/1.5 'DM Sans';color:#8A8D84;margin-top:5px">₹56,629 scheduled for August across 6 active schedules.</div>
+            </div>
+            <div style="padding:16px 20px 0">
+              <div style="background:#FBEFEB;border:1px solid rgba(168,64,44,.22);border-radius:15px;padding:14px">
+                <div style="display:flex;gap:10px;align-items:flex-start">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#A8402C" stroke-width="1.8" style="flex:none;margin-top:1px"><path d="M12 8.5v5M12 16.8v.2"/><circle cx="12" cy="12" r="9"/></svg>
+                  <div style="flex:1">
+                    <div style="font:600 12.5px 'DM Sans';color:#8C3423">Attention needed · 2 schedules</div>
+                    <div style="font:400 11.5px/1.5 'DM Sans';color:#96574A;margin-top:4px">Maid salary — source account "Kotak Savings" was archived.<br>SIP — Nifty index — HDFC Savings is short by ₹2,100 on 5 Aug.</div>
+                    <div style="font:600 12px 'DM Sans';color:#8C3423;margin-top:8px;cursor:pointer">Review both →</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div style="padding:20px 20px 0">
+              <div style="font:600 10px 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84;margin-bottom:9px">Next 30 days</div>
+              <div style="display:flex;flex-direction:column;gap:9px">
+                <sc-for list="{{ recurList }}" as="r" hint-placeholder-count="5">
+                  <div style="{{ r.card }}">
+                    <div style="display:flex;gap:12px;align-items:flex-start">
+                      <div style="{{ r.icon }}">{{ r.glyph }}</div>
+                      <div style="flex:1;min-width:0">
+                        <div style="display:flex;align-items:center;gap:6px">
+                          <div style="font:600 13.5px/1.3 'DM Sans';color:#171814">{{ r.title }}</div>
+                          <span style="{{ r.chipStyle }}">{{ r.chip }}</span>
+                        </div>
+                        <div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:3px">{{ r.meta }}</div>
+                        <div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:2px">{{ r.route }}</div>
+                      </div>
+                      <div style="text-align:right;flex:none">
+                        <div class="num" style="font:600 14px 'DM Sans';color:#171814">{{ r.amt }}</div>
+                        <div style="font:400 10.5px 'DM Sans';color:#8A8D84;margin-top:2px">{{ r.next }}</div>
+                      </div>
+                    </div>
+                    <sc-if value="{{ r.note }}" hint-placeholder-val="{{ false }}">
+                      <div style="font:400 11px/1.5 'DM Sans';color:#7A5211;background:#FBF3E2;border-radius:9px;padding:8px 10px;margin-top:10px">{{ r.note }}</div>
+                    </sc-if>
+                    <div style="display:flex;gap:7px;margin-top:11px">
+                      <sc-for list="{{ r.actions }}" as="a" hint-placeholder-count="3">
+                        <div style="height:30px;padding:0 11px;border-radius:9px;background:#EDECE6;color:#4C4F47;font:500 11.5px 'DM Sans';display:flex;align-items:center;cursor:pointer" style-hover="background:#E3E2DA">{{ a }}</div>
+                      </sc-for>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:20px 20px 0">
+              <div style="font:600 10px 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84;margin-bottom:9px">Paused · 1</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:15px;padding:13px;display:flex;align-items:center;gap:12px;opacity:.72">
+                <div style="width:32px;height:32px;border-radius:10px;background:#EDECE6;color:#6B6E66;display:flex;align-items:center;justify-content:center;font:600 13px 'DM Sans'">B</div>
+                <div style="flex:1"><div style="font:500 13px 'DM Sans';color:#171814">Broadband — ACT Fibernet</div><div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:2px">Paused 12 Jul · monthly on 28th</div></div>
+                <div class="num" style="font:600 13px 'DM Sans';color:#8A8D84">₹1,180</div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isStats }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="padding:0 20px">
+              <div style="font:600 26px/1.2 'DM Sans';color:#171814">Statistics</div>
+              <div style="display:flex;gap:7px;margin-top:13px;overflow:auto">
+                <sc-for list="{{ periods }}" as="p" hint-placeholder-count="5">
+                  <div onClick="{{ p.go }}" style="{{ p.style }}">{{ p.label }}</div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:16px 20px 0">
+              <div style="background:#15170F;border-radius:18px;padding:17px;color:#F2F1EC">
+                <div style="font:500 10.5px 'DM Sans';color:rgba(242,241,236,.55);text-transform:uppercase;letter-spacing:.06em">Net worth · 26 Jul</div>
+                <div class="num" style="font:400 34px/1.1 'Instrument Serif';margin-top:6px">₹8,09,500</div>
+                <div style="font:400 11.5px 'DM Sans';color:rgba(242,241,236,.5);margin-top:5px">Up ₹70,560 (9.5%) since 1 July · based on 4 recorded balance updates</div>
+                <div style="height:96px;margin-top:16px;position:relative">
+                  <svg viewBox="0 0 320 96" style="width:100%;height:96px" preserveAspectRatio="none">
+                    <polyline points="0,78 53,72 106,66 160,52 213,44 266,26 320,14" fill="none" stroke="#8FBF9F" stroke-width="2.2" stroke-linejoin="round"/>
+                    <polyline points="0,78 53,72 106,66 160,52 213,44 266,26 320,14 320,96 0,96" fill="rgba(143,191,159,.13)" stroke="none"/>
+                  </svg>
+                </div>
+                <div style="display:flex;justify-content:space-between;font:400 10px 'DM Sans';color:rgba(242,241,236,.4)">
+                  <span>Feb</span><span>Mar</span><span>Apr</span><span>May</span><span>Jun</span><span>Jul</span>
+                </div>
+                <div style="font:400 10.5px/1.5 'DM Sans';color:rgba(242,241,236,.4);margin-top:9px">Chart summary: net worth rose every month from ₹6.1L in February to ₹8.1L in July, with the largest jump in June.</div>
+              </div>
+            </div>
+            <div style="padding:16px 20px 0;display:flex;gap:9px">
+              <div style="flex:1;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:15px;padding:13px">
+                <div style="font:500 10.5px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.05em">Savings rate</div>
+                <div class="num" style="font:600 19px 'DM Sans';color:#171814;margin-top:5px">53%</div>
+                <div style="font:400 10.5px 'DM Sans';color:#8A8D84;margin-top:2px">vs 41% in June</div>
+              </div>
+              <div style="flex:1;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:15px;padding:13px">
+                <div style="font:500 10.5px 'DM Sans';color:#8A8D84;text-transform:uppercase;letter-spacing:.05em">Avg daily spend</div>
+                <div class="num" style="font:600 19px 'DM Sans';color:#171814;margin-top:5px">₹2,378</div>
+                <div style="font:400 10.5px 'DM Sans';color:#8A8D84;margin-top:2px">26 days recorded</div>
+              </div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+                <div style="font:600 14px 'DM Sans';color:#171814">Spending by tag</div>
+                <div style="font:500 11.5px 'DM Sans';color:#8A8D84">₹61,840 total</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px;display:flex;flex-direction:column;gap:13px">
+                <sc-for list="{{ tagBars }}" as="b" hint-placeholder-count="6">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px">
+                      <span style="font:500 12.5px 'DM Sans';color:#171814">{{ b.label }}</span>
+                      <span class="num" style="font:500 12.5px 'DM Sans';color:#171814">{{ b.amt }} <span style="color:#8A8D84;font-weight:400">· {{ b.pct }}</span></span>
+                    </div>
+                    <div style="height:8px;border-radius:4px;background:#EDECE6;overflow:hidden"><div style="{{ b.bar }}"></div></div>
+                  </div>
+                </sc-for>
+              </div>
+              <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:9px">Transfers (₹43,500) and balance corrections are excluded. Card purchases count on the purchase date; the ₹18,500 card payment is not counted again.</div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Income vs spending</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="display:flex;align-items:flex-end;gap:12px;height:120px">
+                  <sc-for list="{{ months }}" as="m" hint-placeholder-count="6">
+                    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px">
+                      <div style="display:flex;gap:3px;align-items:flex-end;height:100px">
+                        <div style="{{ m.inBar }}"></div>
+                        <div style="{{ m.outBar }}"></div>
+                      </div>
+                      <div style="font:500 10px 'DM Sans';color:#8A8D84">{{ m.label }}</div>
+                    </div>
+                  </sc-for>
+                </div>
+                <div style="display:flex;gap:14px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(23,24,20,.07)">
+                  <span style="display:flex;align-items:center;gap:5px;font:400 11px 'DM Sans';color:#6B6E66"><span style="width:9px;height:9px;border-radius:3px;background:#1F5D3F"></span>Income</span>
+                  <span style="display:flex;align-items:center;gap:5px;font:400 11px 'DM Sans';color:#6B6E66"><span style="width:9px;height:9px;border-radius:3px;background:#C9836F"></span>Spending</span>
+                </div>
+              </div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Largest expenses</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                <sc-for list="{{ largest }}" as="l" hint-placeholder-count="3">
+                  <div style="{{ l.row }}">
+                    <div style="flex:1"><div style="font:500 13px 'DM Sans';color:#171814">{{ l.title }}</div><div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:2px">{{ l.meta }}</div></div>
+                    <div class="num" style="font:600 13.5px 'DM Sans';color:#171814">{{ l.amt }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+            <div style="padding:22px 20px 0">
+              <div style="font:600 14px 'DM Sans';color:#171814;margin-bottom:10px">Credit cards</div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="display:flex;justify-content:space-between"><span style="font:400 12.5px 'DM Sans';color:#6B6E66">Total utilisation</span><span class="num" style="font:600 13px 'DM Sans';color:#171814">17% of ₹7,00,000</span></div>
+                <div style="height:8px;border-radius:4px;background:#EDECE6;overflow:hidden;margin-top:9px"><div style="height:100%;width:17%;background:#8A5A12;border-radius:4px"></div></div>
+                <div style="display:flex;gap:9px;margin-top:14px">
+                  <div style="flex:1;text-align:center"><div class="num" style="font:600 15px 'DM Sans';color:#1F5D3F">5</div><div style="font:400 10.5px 'DM Sans';color:#8A8D84;margin-top:2px">Paid</div></div>
+                  <div style="flex:1;text-align:center"><div class="num" style="font:600 15px 'DM Sans';color:#8A5A12">1</div><div style="font:400 10.5px 'DM Sans';color:#8A8D84;margin-top:2px">Due</div></div>
+                  <div style="flex:1;text-align:center"><div class="num" style="font:600 15px 'DM Sans';color:#A8402C">1</div><div style="font:400 10.5px 'DM Sans';color:#8A8D84;margin-top:2px">Overdue</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isTags }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:0 20px">
+              <div onClick="{{ goMore }}" style="display:flex;align-items:center;gap:5px;font:500 14px 'DM Sans';color:#1F5D3F;cursor:pointer"><span style="font-size:17px;line-height:1">‹</span> More</div>
+              <div style="font:500 13.5px 'DM Sans';color:#1F5D3F;cursor:pointer">Reorder</div>
+            </div>
+            <div style="padding:14px 20px 0">
+              <div style="font:600 26px/1.2 'DM Sans';color:#171814">Tags</div>
+              <div style="font:400 12px/1.5 'DM Sans';color:#8A8D84;margin-top:5px">11 tags · every tag carries an icon and label, so colour is never the only cue.</div>
+            </div>
+            <div style="padding:16px 20px 0;display:flex;flex-direction:column;gap:8px">
+              <sc-for list="{{ tagRows }}" as="t" hint-placeholder-count="8">
+                <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:14px;padding:12px 13px;display:flex;align-items:center;gap:11px;cursor:pointer" style-hover="border-color:rgba(23,24,20,.2)">
+                  <div style="{{ t.dot }}">{{ t.glyph }}</div>
+                  <div style="flex:1">
+                    <div style="font:500 13.5px 'DM Sans';color:#171814">{{ t.label }}</div>
+                    <div style="font:400 11px 'DM Sans';color:#8A8D84;margin-top:2px">{{ t.meta }}</div>
+                  </div>
+                  <span style="font:400 16px;color:#C6C9BE">›</span>
+                </div>
+              </sc-for>
+              <div style="border:1px dashed rgba(23,24,20,.18);border-radius:14px;padding:13px;text-align:center;font:500 12.5px 'DM Sans';color:#1F5D3F;cursor:pointer" style-hover="background:#EDECE6">+ Create tag</div>
+              <div style="background:#FBF3E2;border:1px solid rgba(138,90,18,.2);border-radius:14px;padding:12px 13px;font:400 11.5px/1.5 'DM Sans';color:#7A5211">Deleting a tag that is in use asks you to reassign its transactions or archive the tag instead. Archived tags keep their label on old transactions.</div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isMore }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 116px">
+            <div style="padding:0 20px">
+              <div style="font:600 26px/1.2 'DM Sans';color:#171814">More</div>
+            </div>
+            <div style="padding:18px 20px 0;display:flex;flex-direction:column;gap:16px">
+              <sc-for list="{{ moreGroups }}" as="g" hint-placeholder-count="4">
+                <div>
+                  <div style="font:600 10px 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:#8A8D84;margin-bottom:9px">{{ g.title }}</div>
+                  <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;overflow:hidden">
+                    <sc-for list="{{ g.items }}" as="i" hint-placeholder-count="4">
+                      <div onClick="{{ i.go }}" style="{{ i.row }}" style-hover="background:#FAF9F5">
+                        <div style="flex:1">
+                          <div style="{{ i.labelStyle }}">{{ i.label }}</div>
+                          <sc-if value="{{ i.sub }}" hint-placeholder-val="{{ false }}"><div style="font:400 11px/1.4 'DM Sans';color:#8A8D84;margin-top:2px">{{ i.sub }}</div></sc-if>
+                        </div>
+                        <div style="font:500 12.5px 'DM Sans';color:#8A8D84;display:flex;align-items:center;gap:7px">{{ i.value }}<span style="font:400 15px;color:#C6C9BE">›</span></div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-for>
+              <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;text-align:center;padding-bottom:8px">Ledger 1.0 (build 118) · all data is stored locally on this device. There is no cloud backup — export regularly.</div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isStates }}" hint-placeholder-val="{{ false }}">
+          <div style="min-height:874px;background:#F5F4F0;padding:58px 0 40px">
+            <div style="padding:0 20px 4px">
+              <div style="font:600 22px/1.2 'DM Sans';color:#171814">Edge cases</div>
+              <div style="font:400 11.5px/1.5 'DM Sans';color:#8A8D84;margin-top:4px">Patterns reused across every screen.</div>
+            </div>
+            <div style="padding:16px 20px 0;display:flex;flex-direction:column;gap:12px">
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:22px 16px;text-align:center">
+                <div style="width:40px;height:40px;border-radius:13px;background:#EDECE6;margin:0 auto;display:flex;align-items:center;justify-content:center;font:400 18px 'DM Sans';color:#9A9D94">▤</div>
+                <div style="font:600 14px 'DM Sans';color:#171814;margin-top:11px">No accounts yet</div>
+                <div style="font:400 11.5px/1.5 'DM Sans';color:#8A8D84;margin-top:5px;max-width:230px;margin-left:auto;margin-right:auto">Add where your money sits — a bank, cash, or a credit card. You can enter balances now and correct them later.</div>
+                <div style="height:38px;border-radius:11px;background:#15170F;color:#F2F1EC;font:600 12.5px 'DM Sans';display:inline-flex;align-items:center;padding:0 16px;margin-top:13px;cursor:pointer">Add first account</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="font:600 10px 'DM Sans';letter-spacing:.12em;text-transform:uppercase;color:#8A8D84;margin-bottom:11px">Loading skeleton</div>
+                <div class="sk" style="height:14px;width:55%;border-radius:5px;background:#EAE9E3"></div>
+                <div class="sk" style="height:32px;width:72%;border-radius:7px;background:#EAE9E3;margin-top:10px"></div>
+                <div style="display:flex;gap:9px;margin-top:12px"><div class="sk" style="flex:1;height:52px;border-radius:11px;background:#EAE9E3"></div><div class="sk" style="flex:1;height:52px;border-radius:11px;background:#EAE9E3"></div></div>
+              </div>
+              <div style="background:#FBEFEB;border:1px solid rgba(168,64,44,.22);border-radius:14px;padding:13px">
+                <div style="font:600 12.5px 'DM Sans';color:#8C3423">Couldn't save this transaction</div>
+                <div style="font:400 11.5px/1.5 'DM Sans';color:#96574A;margin-top:3px">Device storage is full. Nothing was written — your entry is kept in the form.</div>
+                <div style="font:600 12px 'DM Sans';color:#8C3423;margin-top:8px;cursor:pointer">Try again</div>
+              </div>
+              <div style="background:#15170F;border-radius:13px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center">
+                <span style="font:500 12.5px 'DM Sans';color:#F2F1EC">Expense saved · ₹2,460</span>
+                <span style="font:600 12.5px 'DM Sans';color:#9FD0AF;cursor:pointer">Undo</span>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="font:600 12.5px 'DM Sans';color:#171814">Negative net worth</div>
+                <div class="num" style="font:400 30px/1.1 'Instrument Serif';color:#A8402C;margin-top:6px">− ₹42,180</div>
+                <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:5px">Card debt exceeds assets. Shown with a minus glyph and the label "owed", never colour alone.</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="font:600 12.5px 'DM Sans';color:#171814">Multiple currencies</div>
+                <div style="display:flex;gap:16px;margin-top:9px">
+                  <div><div class="num" style="font:600 15px 'DM Sans';color:#171814">₹8,09,500</div><div style="font:400 10.5px 'DM Sans';color:#8A8D84">INR · 6 accounts</div></div>
+                  <div><div class="num" style="font:600 15px 'DM Sans';color:#171814">$1,240</div><div style="font:400 10.5px 'DM Sans';color:#8A8D84">USD · 1 account</div></div>
+                </div>
+                <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:8px">Totals stay separated — no exchange rates exist in v1, so a combined number would be invented.</div>
+              </div>
+              <div style="background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:16px;padding:15px">
+                <div style="font:600 12.5px 'DM Sans';color:#171814">Very large and long values</div>
+                <div class="num" style="font:600 16px 'DM Sans';color:#171814;margin-top:8px">₹4,32,17,85,000</div>
+                <div style="font:500 13px 'DM Sans';color:#171814;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px">Reimbursement — Bengaluru offsite hotel and travel</div>
+                <div style="font:400 11px/1.5 'DM Sans';color:#8A8D84;margin-top:6px">Amounts shrink one step before wrapping and never truncate; titles ellipsise and show in full on the detail screen.</div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ confirm }}" hint-placeholder-val="{{ false }}">
+          <div onClick="{{ closeConfirm }}" style="position:absolute;inset:0;background:rgba(10,11,8,.5);z-index:90;display:flex;align-items:center;justify-content:center;padding:28px">
+            <div style="background:#F5F4F0;border-radius:20px;padding:20px;width:100%;animation:popin .18s ease-out">
+              <div style="font:600 16px 'DM Sans';color:#171814">{{ confirmTitle }}</div>
+              <div style="font:400 12.5px/1.6 'DM Sans';color:#6B6E66;margin-top:8px">{{ confirmBody }}</div>
+              <div style="display:flex;gap:8px;margin-top:16px">
+                <div onClick="{{ closeConfirm }}" style="flex:1;height:44px;border-radius:12px;background:#EAE9E3;color:#4C4F47;font:600 13px 'DM Sans';display:flex;align-items:center;justify-content:center;cursor:pointer">Keep it</div>
+                <div onClick="{{ closeConfirm }}" style="{{ confirmCta }}">{{ confirmLabel }}</div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ sheet }}" hint-placeholder-val="{{ false }}">
+          <div onClick="{{ closeSheet }}" style="position:absolute;inset:0;background:rgba(10,11,8,.42);z-index:80"></div>
+          <div style="position:absolute;left:0;right:0;bottom:0;z-index:81;background:#F5F4F0;border-radius:22px 22px 0 0;padding:10px 0 34px;animation:sheetup .26s cubic-bezier(.32,.72,0,1);max-height:640px;overflow:auto">
+            <div style="width:38px;height:4px;border-radius:3px;background:rgba(23,24,20,.18);margin:0 auto 12px"></div>
+            <div style="padding:0 20px 12px;display:flex;justify-content:space-between;align-items:center">
+              <div style="font:600 16px 'DM Sans';color:#171814">{{ sheetTitle }}</div>
+              <div onClick="{{ closeSheet }}" style="font:500 13.5px 'DM Sans';color:#1F5D3F;cursor:pointer">Done</div>
+            </div>
+            <div style="padding:0 20px">
+              <div style="height:38px;border-radius:11px;background:#EAE9E3;display:flex;align-items:center;gap:8px;padding:0 11px;margin-bottom:12px">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A0A398" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+                <span style="font:400 13px 'DM Sans';color:#A0A398">{{ sheetSearch }}</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:7px">
+                <sc-for list="{{ sheetItems }}" as="s" hint-placeholder-count="6">
+                  <div onClick="{{ s.go }}" style="{{ s.style }}" style-hover="border-color:rgba(23,24,20,.2)">
+                    <div style="{{ s.dot }}">{{ s.glyph }}</div>
+                    <div style="flex:1;min-width:0">
+                      <div style="font:500 13.5px/1.3 'DM Sans';color:#171814">{{ s.label }}</div>
+                      <div style="font:400 11px/1.3 'DM Sans';color:#8A8D84;margin-top:2px">{{ s.meta }}</div>
+                    </div>
+                    <sc-if value="{{ s.on }}" hint-placeholder-val="{{ false }}"><span style="font:600 14px 'DM Sans';color:#1F5D3F">✓</span></sc-if>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ showNav }}" hint-placeholder-val="{{ true }}">
+          <div style="position:absolute;left:0;right:0;bottom:0;height:88px;z-index:70;background:rgba(245,244,240,.92);backdrop-filter:blur(14px);border-top:1px solid rgba(23,24,20,.09);display:flex;align-items:flex-start;padding:9px 8px 0">
+            <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+              <div onClick="{{ t.go }}" style="{{ t.wrap }}">
+                <div style="{{ t.iconStyle }}">{{ t.glyph }}</div>
+                <div style="{{ t.labelStyle }}">{{ t.label }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+      </x-import>
+    </div>
+
+    <sc-if value="{{ showSpec }}" hint-placeholder-val="{{ true }}">
+    <div style="flex:none;width:330px;position:sticky;top:34px">
+      <div style="background:#1B1C19;border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:20px">
+        <div style="font:600 9.5px/1 'DM Sans';letter-spacing:.14em;text-transform:uppercase;color:rgba(242,241,236,.35)">Screen spec</div>
+        <div style="font:600 17px/1.25 'DM Sans';color:#F2F1EC;margin-top:8px">{{ specTitle }}</div>
+        <div style="font:400 12.5px/1.6 'DM Sans';color:rgba(242,241,236,.55);margin-top:7px">{{ specPurpose }}</div>
+        <div style="height:1px;background:rgba(255,255,255,.08);margin:16px 0"></div>
+        <sc-for list="{{ specBlocks }}" as="b" hint-placeholder-count="4">
+          <div style="margin-bottom:15px">
+            <div style="font:600 9.5px/1 'DM Sans';letter-spacing:.13em;text-transform:uppercase;color:{{ b.color }};margin-bottom:7px">{{ b.title }}</div>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <sc-for list="{{ b.items }}" as="i" hint-placeholder-count="3">
+                <div style="font:400 12px/1.55 'DM Sans';color:rgba(242,241,236,.7);padding-left:11px;position:relative" style-before="content:'';position:absolute;left:0;top:7px;width:4px;height:4px;border-radius:3px;background:rgba(242,241,236,.3)">{{ i }}</div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+    </sc-if>
+  </main>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1100,&quot;height&quot;:960},&quot;showSpec&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Reference&quot;,&quot;label&quot;:&quot;Show screen spec panel&quot;},&quot;hideAmounts&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Reference&quot;,&quot;label&quot;:&quot;Privacy mode (hide all amounts)&quot;}}">
+class Component extends DCLogic {
+  state = { screen: 'home', hidden: false, type: 'expense', amount: '2460', sheet: null, tag: 'Groceries', from: 'HDFC Bank · Savings', to: 'HDFC Bank · Fixed Deposit', acctFilter: 'All', txnFilter: 'All', period: 'This month', confirm: null };
+
+  fmt(n) {
+    const neg = n < 0; n = Math.abs(Math.round(n));
+    const s = String(n), last = s.slice(-3), rest = s.slice(0, -3);
+    const g = rest ? rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + last : last;
+    return (neg ? '−₹' : '₹') + g;
+  }
+  m(n) { return (this.state.hidden || this.props.hideAmounts) ? '••••••' : this.fmt(n); }
+
+  go(s) { return () => this.setState({ screen: s, sheet: null }); }
+
+  data() {
+    return {
+      accounts: [
+        { id: 'hdfc', name: 'HDFC Bank', type: 'Bank', initial: 'H', tone: ['#E4EAF6', '#2A4A7C'], group: 'bank', bal: 442700, subs: 3, meta: '2 days ago' },
+        { id: 'icici', name: 'ICICI Bank', type: 'Bank', initial: 'I', tone: ['#FBE7E2', '#9C4630'], group: 'bank', bal: 68300, subs: 1, meta: '5 days ago' },
+        { id: 'cash', name: 'Cash Wallet', type: 'Cash', initial: 'C', tone: ['#EDECE6', '#4C4F47'], group: 'bank', bal: 4250, subs: 1, meta: 'Today' },
+        { id: 'zerodha', name: 'Zerodha', type: 'Investment', initial: 'Z', tone: ['#E7EEF9', '#31558A'], group: 'inv', bal: 223400, subs: 2, meta: '6 days ago' },
+        { id: 'groww', name: 'Groww', type: 'Investment', initial: 'G', tone: ['#E6F1EA', '#1F5D3F'], group: 'inv', bal: 186500, subs: 1, meta: '6 days ago' },
+        { id: 'iciciCard', name: 'ICICI Credit Card', type: 'Credit card', initial: 'I', tone: ['#FBE7E2', '#9C4630'], group: 'card', bal: -31450, limit: 200000, meta: 'Due 5 Aug' },
+        { id: 'amex', name: 'Amex Platinum Travel', type: 'Credit card', initial: 'A', tone: ['#E3EAF0', '#2C4655'], group: 'card', bal: -84200, limit: 500000, meta: 'Overdue' }
+      ],
+      txns: [
+        { d: 'Today · 26 Jul', t: 'BigBasket Groceries', amt: -2460, acct: 'HDFC Bank · Savings', tag: 'Groceries', kind: 'expense', flag: '' },
+        { d: 'Today · 26 Jul', t: 'Uber to office', amt: -318, acct: 'ICICI Credit Card', tag: 'Transport', kind: 'expense', flag: '' },
+        { d: 'Yesterday · 25 Jul', t: 'Electricity Bill', amt: -1870, acct: 'HDFC Bank · Savings', tag: 'Utilities & Bills', kind: 'expense', flag: 'Recurring' },
+        { d: 'Yesterday · 25 Jul', t: 'Swiggy — dinner', amt: -640, acct: 'ICICI Credit Card', tag: 'Dining', kind: 'expense', flag: 'Receipt' },
+        { d: 'Mon · 21 Jul', t: 'Myntra return refund', amt: 1299, acct: 'ICICI Credit Card', tag: 'Shopping', kind: 'refund', flag: 'Refund' },
+        { d: 'Mon · 21 Jul', t: 'Credit card payment', amt: -18500, acct: 'HDFC Savings → ICICI Card', tag: 'Transfer', kind: 'transfer', flag: '' },
+        { d: 'Fri · 18 Jul', t: 'Transfer to Fixed Deposit', amt: -25000, acct: 'HDFC Savings → HDFC FD', tag: 'Transfer', kind: 'transfer', flag: '' },
+        { d: 'Fri · 18 Jul', t: 'Savings balance correction', amt: 320, acct: 'HDFC Bank · Savings', tag: 'Adjustment', kind: 'adjust', flag: 'Not income' },
+        { d: 'Tue · 15 Jul', t: 'Rent — Koramangala', amt: -32000, acct: 'HDFC Bank · Savings', tag: 'Rent & Housing', kind: 'expense', flag: 'Recurring' },
+        { d: 'Wed · 1 Jul', t: 'July salary', amt: 120000, acct: 'HDFC Bank · Salary', tag: 'Salary & Income', kind: 'income', flag: '' }
+      ]
+    };
+  }
+
+  kindStyle(kind) {
+    const map = {
+      expense: ['#FBEFEB', '#A8402C', '−'], income: ['#E6F1EA', '#1F5D3F', '+'],
+      transfer: ['#EAE9E3', '#4C4F47', '⇄'], refund: ['#E6F1EA', '#1F5D3F', '↩'], adjust: ['#FBF3E2', '#8A5A12', '=']
+    };
+    return map[kind] || map.expense;
+  }
+  txnRow(t, i, n) {
+    const [bg, fg, glyph] = this.kindStyle(t.kind);
+    const pos = t.amt > 0, neut = t.kind === 'transfer' || t.kind === 'adjust';
+    const sign = neut ? '' : (pos ? '+' : '−');
+    return {
+      title: t.title || t.t, meta: t.tag + ' · ' + t.acct, glyph,
+      icon: 'width:34px;height:34px;border-radius:11px;flex:none;background:' + bg + ';color:' + fg + ';display:flex;align-items:center;justify-content:center;font:600 14px \'DM Sans\'',
+      rowStyle: 'display:flex;align-items:center;gap:11px;padding:12px 14px;cursor:pointer' + (i < n - 1 ? ';border-bottom:1px solid rgba(23,24,20,.07)' : ''),
+      amt: sign + this.m(Math.abs(t.amt)).replace('₹', '₹'),
+      amtStyle: 'font:600 13.5px \'DM Sans\';flex:none;color:' + (neut ? '#4C4F47' : (pos ? '#1F5D3F' : '#171814')),
+      flag: t.flag,
+      flagStyle: 'font:600 8.5px \'DM Sans\';letter-spacing:.06em;text-transform:uppercase;padding:2px 5px;border-radius:5px;background:' + (t.flag === 'Refund' || t.flag === 'Not income' ? '#FBF3E2' : '#EDECE6') + ';color:' + (t.flag === 'Refund' || t.flag === 'Not income' ? '#8A5A12' : '#6B6E66'),
+      go: this.go('txn')
+    };
+  }
+  badge(tone) { return 'width:34px;height:34px;border-radius:11px;flex:none;background:' + tone[0] + ';color:' + tone[1] + ';display:flex;align-items:center;justify-content:center;font:700 13px \'DM Sans\''; }
+
+  specs() {
+    return {
+      lock: { title: 'App lock', purpose: 'Gate all financial data behind a system biometric prompt with a passcode fallback.', blocks: [
+        ['Behaviour', ['Auto-prompts Face ID on cold start and on return after the chosen lock delay (immediate / 30s / 1m / 5m).', 'Three failed passcode attempts → 30s cooldown, doubling each round.']],
+        ['Engineering', ['local_auth for the prompt; never persist biometric material. Passcode hashed with Argon2id in flutter_secure_storage.', 'No cloud recovery exists — resetting the passcode wipes local data. Say so before setup, not after.']],
+        ['Android', ['BiometricPrompt with device-credential fallback; back press cannot dismiss the lock.']],
+        ['Accessibility', ['Passcode dots expose "3 of 6 digits entered"; cooldown announced via live region.']]
+      ]},
+      home: { title: 'Home dashboard', purpose: 'One screen answer to "where do I stand" — net worth first, then flow, accounts, obligations, activity.', blocks: [
+        ['Rules', ['Net worth = assets − card outstanding. Card available credit is never counted as money.', 'Transfers and balance corrections are excluded from the income/spending bar.', 'Eye icon toggles hidden-balance mode across every screen; it persists until switched back.']],
+        ['States', ['No accounts · accounts but no transactions · negative net worth (hero turns terracotta with a − glyph) · overdue bill banner · hidden · recalculating skeleton.']],
+        ['Engineering', ['All totals derived in one pass over sub-accounts; cached and invalidated on any write. Pull-to-refresh only recomputes — there is no network.']],
+        ['Accessibility', ['Hero reads "Net worth, 8 lakh 9 thousand 500 rupees". The income/spending bar has a text equivalent above it, so colour is never the only signal.']]
+      ]},
+      accounts: { title: 'Accounts', purpose: 'Grouped inventory of every place money or debt sits, with utilisation for cards.', blocks: [
+        ['Rules', ['Groups: Bank & cash · Investments · Credit cards · Archived. Group subtotals never mix assets with liabilities.', 'Cards show outstanding as a negative amount plus a utilisation bar; over-limit cards show a warning bar, not a blocked state.']],
+        ['Interactions', ['Search, sort, filter chips, drag to reorder, swipe row for Edit / Archive. Archive is reversible; delete is not offered while transactions exist.']],
+        ['Android', ['Filter chips are Material chips; row overflow uses a bottom sheet instead of iOS swipe actions.']]
+      ]},
+      acct: { title: 'Account details — bank', purpose: 'Sub-account balances, period flow, and the entry point to manual reconciliation.', blocks: [
+        ['Rules', ['Account total is always computed from sub-accounts and is not directly editable.', '"Last updated" is prominent because balances are manual, not synced.', 'Out-flow figure separates transfers so users do not read them as spending.']],
+        ['Interactions', ['Tap a sub-account → balance update sheet. Sub-accounts can be added, reordered, and archived; the last one cannot be deleted.']],
+        ['Investment variant', ['Copy changes to "Manually entered, not a live market value" and no gain/loss is implied.']]
+      ]},
+      add: { title: 'Add transaction', purpose: 'The highest-frequency flow. Amount-first, keypad always up, two taps from open to saved.', blocks: [
+        ['Rules', ['Defaults come from the last transaction of the same type and are visibly shown, never hidden.', 'Transfer blocks identical source and destination unless the sub-accounts differ.', 'Card expenses show the projected outstanding and available credit before saving.', 'Card bill payment is routed to Transfer, never to Expense.']],
+        ['States', ['Empty amount disables Save · invalid transfer inline error · unsaved-changes confirm on Cancel · success toast with "Save and add another".']],
+        ['Engineering', ['Single write transaction updates the ledger row and the affected sub-account balances atomically.']],
+        ['Accessibility', ['Keypad keys are 48dp min; amount field announces the running value, not each keystroke.']]
+      ]},
+      onboarding: { title: 'Onboarding — add first account', purpose: 'Get one real balance into the app in under a minute, and set the expectation that data is manual and local.', blocks: [
+        ['Rules', ['Skippable at every step; skipping lands on the empty dashboard, not a dead end.', 'A bank account requires at least one sub-account; the account total is always derived, never typed.']],
+        ['Copy', ['Says plainly that balances are entered by the user and can be corrected without affecting analytics.']],
+        ['Android', ['Uses a Material date picker and system back to step backwards; iOS uses a wheel picker and a swipe-back.']]
+      ]},
+      card: { title: 'Credit card details', purpose: 'Separate what is billed from what is still accruing, and make the payment path obvious.', blocks: [
+        ['Rules', ['Outstanding, available credit and limit are always shown together; available credit = limit − outstanding.', 'On the statement day the cycle is frozen as an immutable snapshot and a new cycle opens. The limit itself never resets.', 'Record payment opens the Transfer flow prefilled — a payment can never be an expense.', 'A refund reduces outstanding but is never applied as a payment against a statement.']],
+        ['States', ['Open cycle only · due · partially paid · overdue · over limit · archived card with unpaid statement (read-only, payment still allowed).']],
+        ['Accessibility', ['Utilisation bar has a text equivalent ("16% utilised, ₹1,68,550 available"); status is a labelled chip, not a colour.']]
+      ]},
+      statements: { title: 'Statements list', purpose: 'History of frozen billing cycles plus the live one, with status legible at a glance.', blocks: [
+        ['Rules', ['The open cycle is visually distinct (dashed) and has no status chip because it is not yet billed.', 'Statuses: due, partially paid, paid, overdue. Overdue is derived from the due date, not stored.']],
+        ['Engineering', ['Snapshot rows are immutable. Later edits to an included transaction are refused with an explanation rather than silently re-writing history.']]
+      ]},
+      statement: { title: 'Statement details', purpose: 'Show exactly how the remaining amount was reached, so partial payments are never confusing.', blocks: [
+        ['Rules', ['Payments and refunds are listed separately; only payments change the paid status.', 'Overpayment carries the excess to the next statement and is labelled as credit, not as a negative bill.', 'A payment can be split across several outstanding statements, oldest first, and shows the allocation.', '"Mark as paid" warns that no balances change because no transfer was recorded.']],
+        ['Edge cases', ['Missing due date → status stays "due" and no overdue state is derived.', 'Refund after generation appears on the statement but keeps its own label.']]
+      ]},
+      txn: { title: 'Transaction details', purpose: 'Full record with its balance effect and safe destructive paths.', blocks: [
+        ['Rules', ['Shows before/after balances for each affected sub-account.', 'Delete confirmation names the balances that will change.', 'If the entry paid a statement, editing is warned about and the statement is linked.', 'Archived accounts and tags keep their historical label on old transactions.']],
+        ['Accessibility', ['Receipt image accepts a user-written description that is read by the screen reader.']]
+      ]},
+      balance: { title: 'Update balance & reconcile', purpose: 'Correct a manual balance without corrupting spending history.', blocks: [
+        ['Rules', ['Two explicit treatments, never a silent default: correction (excluded from analytics) or a real transaction (included).', 'Each option states its analytical effect with the actual resulting numbers.', 'Every adjustment is appended to an audit history and can be reverted.']],
+        ['Engineering', ['Corrections are stored as their own entry kind so reports can filter them out; they are not expenses with a flag.']]
+      ]},
+      recurring: { title: 'Recurring transactions', purpose: 'Templates that write real entries, with the failure modes surfaced before they misfire.', blocks: [
+        ['Rules', ['Month-end rule: a schedule on the 29th–31st falls on the last valid day of shorter months. Stated in the row, not buried in help.', 'Automatic schedules write on open; "review before adding" queues them for approval.', 'Editing asks: next occurrence only, all future, or template only. Past entries are never rewritten.']],
+        ['Attention states', ['Archived source account · deleted sub-account · insufficient balance · closed target card · invalid date for the month.']],
+        ['Engineering', ['Catch-up on app open: generate every missed occurrence between last run and today, in order, idempotently keyed by schedule id + due date.']]
+      ]},
+      stats: { title: 'Statistics', purpose: 'Explain where money went and whether net worth is growing, using only recorded data.', blocks: [
+        ['Analytics rules', ['Transfers and balance corrections excluded from income and spending.', 'Card purchases count on purchase date; card payments are transfers and are not counted again.', 'Refunds reduce spending in the period of the refund.', 'Investment balance updates are never labelled income.']],
+        ['Charts', ['Ranked bars instead of many-slice pie charts; small tags roll into "Other". Every chart has a text summary beneath it and tappable values.', 'Sparse history shows "based on N recorded updates" rather than implying a trend.']]
+      ]},
+      tags: { title: 'Tags', purpose: 'Categorisation that survives renaming, merging and deletion.', blocks: [
+        ['Rules', ['Deleting a used tag forces reassignment or archival. Merge moves all transactions and keeps one label.', 'Default tags are editable; "Uncategorized" cannot be deleted.', 'Colour is decorative — icon plus label always carry the meaning.']]
+      ]},
+      more: { title: 'More & settings', purpose: 'Formats, security, storage and the deliberate destructive paths.', blocks: [
+        ['Rules', ['Unimplemented features are labelled Unavailable, never shown as if they work — there is no cloud backup in v1.', 'Delete all data requires typing DELETE plus biometric or passcode re-auth, and lists exactly what is destroyed.']],
+        ['Android', ['Theme follows system by default; predictive back is supported throughout the settings stack.']]
+      ]},
+      states: { title: 'Global & edge-case states', purpose: 'The shared vocabulary for empty, loading, error, success and extreme data.', blocks: [
+        ['Rules', ['Nothing is written on a failed save; the form keeps its input.', 'Multi-currency totals stay separated until an exchange-rate system exists.', 'Amounts step down one type size before wrapping and never truncate.']],
+        ['Engineering', ['Every write is offline-first by definition — there is no network path in v1, so "offline" is only ever about storage availability.']]
+      ]},
+      txns: { title: 'Transaction history', purpose: 'Searchable, filterable ledger with clear visual separation of the five entry kinds.', blocks: [
+        ['Rules', ['Expense, income, transfer, refund and balance adjustment each have their own glyph and label — colour alone never distinguishes them.', 'Monthly header excludes transfers and adjustments from the in/out totals.']],
+        ['Interactions', ['Filter sheet: date range, type, account, tag, amount range, sort. Active filters show as removable chips with a Reset all.']],
+        ['States', ['No transactions · no results for filters (offers Reset) · loading skeleton rows · pagination spinner at 50-row pages.']]
+      ]}
+    };
+  }
+
+  renderVals() {
+    const S = this.state, D = this.data(), spec = this.specs();
+    const assets = 925150, liab = 115650;
+    const screen = S.screen;
+
+    const navGroups = [
+      ['Entry', [['lock', 'App lock'], ['onboarding', 'Onboarding · add account']]],
+      ['Core', [['home', 'Home dashboard'], ['accounts', 'Accounts'], ['acct', 'Account details — bank'], ['balance', 'Update balance'], ['add', 'Add transaction']]],
+      ['Credit cards', [['card', 'Card details'], ['statements', 'Statements'], ['statement', 'Statement details']]],
+      ['Ledger', [['txns', 'Transaction history'], ['txn', 'Transaction details']]],
+      ['Automation & insight', [['recurring', 'Recurring'], ['stats', 'Statistics'], ['tags', 'Tags']]],
+      ['System', [['more', 'More & settings'], ['states', 'Edge cases']]]
+    ];
+    const nav = navGroups.map(([group, items]) => ({
+      group,
+      items: items.map(([id, label]) => ({
+        label, go: this.go(id),
+        style: 'font:500 12.5px/1.35 \'DM Sans\';padding:7px 9px;border-radius:8px;cursor:pointer;' + (screen === id ? 'background:#1F5D3F;color:#EAF3EC' : 'color:rgba(242,241,236,.6)')
+      }))
+    }));
+
+    const sp = spec[screen] || spec.home;
+    const specBlocks = sp.blocks.map(([title, items], i) => ({ title, items, color: i === 0 ? '#8FBF9F' : 'rgba(242,241,236,.35)' }));
+
+    const tabDefs = [['home', 'Home', '⌂'], ['accounts', 'Accounts', '▤'], ['add', '', '+'], ['stats', 'Insights', '◔'], ['txns', 'Activity', '≡']];
+    const tabs = tabDefs.map(([id, label, glyph]) => {
+      const on = screen === id, add = id === 'add';
+      return {
+        label, glyph, go: this.go(id),
+        wrap: 'flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;padding-top:' + (add ? '0' : '4px'),
+        iconStyle: add
+          ? 'width:50px;height:38px;border-radius:13px;background:#1F5D3F;color:#EAF3EC;display:flex;align-items:center;justify-content:center;font:400 24px/1 \'DM Sans\';box-shadow:0 3px 10px rgba(31,93,63,.3)'
+          : 'font:400 19px/1 \'DM Sans\';color:' + (on ? '#1F5D3F' : '#9A9D94'),
+        labelStyle: 'font:' + (on ? '600' : '500') + ' 9.5px/1.2 \'DM Sans\';color:' + (on ? '#1F5D3F' : '#9A9D94')
+      };
+    });
+
+    const chip = (on) => 'flex:none;height:32px;padding:0 13px;border-radius:9px;display:flex;align-items:center;font:500 12.5px \'DM Sans\';cursor:pointer;' + (on ? 'background:#15170F;color:#F2F1EC' : 'background:#fff;border:1px solid rgba(23,24,20,.1);color:#4C4F47');
+
+    const quickDefs = [['Expense', '−', '#FBEFEB', '#A8402C', 'add'], ['Income', '+', '#E6F1EA', '#1F5D3F', 'add'], ['Transfer', '⇄', '#E4EAF6', '#2A4A7C', 'add'], ['Update', '=', '#FBF3E2', '#8A5A12', 'balance']];
+
+    const homeAcc = D.accounts.slice(0, 4);
+    const groups = [
+      { title: 'Bank & cash', key: 'bank' }, { title: 'Investments', key: 'inv' }, { title: 'Credit cards', key: 'card' }
+    ].map(g => {
+      const items = D.accounts.filter(a => a.group === g.key);
+      const tot = items.reduce((s, a) => s + a.bal, 0);
+      return {
+        title: g.title, total: (g.key === 'card' ? 'Outstanding ' : '') + this.m(Math.abs(tot)),
+        items: items.map(a => {
+          const card = a.group === 'card', u = card ? Math.abs(a.bal) / a.limit : 0;
+          return {
+            name: a.name, type: a.type, initial: a.initial, badge: this.badge(a.tone),
+            sub: card ? (a.meta === 'Overdue' ? 'statement overdue' : 'due 5 Aug') : a.subs + (a.subs > 1 ? ' sub-accounts' : ' sub-account'),
+            amt: (card ? '− ' : '') + this.m(Math.abs(a.bal)),
+            amtStyle: 'font:600 14.5px \'DM Sans\';color:' + (card ? '#A8402C' : '#171814'),
+            meta: card ? a.meta : 'Updated ' + a.meta.toLowerCase(),
+            util: card, utilBar: 'height:100%;width:' + Math.round(u * 100) + '%;background:' + (u > 0.5 ? '#A8402C' : '#8A5A12') + ';border-radius:3px',
+            utilLabel: Math.round(u * 100) + '% of ' + this.fmt(a.limit) + ' limit',
+            availLabel: this.fmt(a.limit - Math.abs(a.bal)) + ' available',
+            go: this.go(card ? 'card' : 'acct')
+          };
+        })
+      };
+    });
+
+    const days = [];
+    D.txns.forEach(t => {
+      let d = days.find(x => x.label === t.d);
+      if (!d) { d = { label: t.d, raw: [] }; days.push(d); }
+      d.raw.push(t);
+    });
+    const txnDays = days.map(d => {
+      const out = d.raw.filter(t => t.kind === 'expense').reduce((s, t) => s + Math.abs(t.amt), 0);
+      return { label: d.label, total: out ? '−' + this.fmt(out) : '—', items: d.raw.map((t, i) => this.txnRow(t, i, d.raw.length)) };
+    });
+
+    const amtNum = parseInt(S.amount || '0', 10);
+    const isTransfer = S.type === 'transfer';
+    const cardSpend = S.type === 'expense' && S.from.indexOf('Credit Card') >= 0;
+    const keyDefs = ['1', '2', '3', '⌫', '4', '5', '6', '·', '7', '8', '9', '', '00', '0', '.', '✓'];
+    const keys = keyDefs.map(k => ({
+      label: k,
+      style: k === '' ? '' : 'height:46px;border-radius:11px;display:flex;align-items:center;justify-content:center;cursor:pointer;font:' + (k === '✓' ? '600 17px' : '500 20px') + ' \'DM Sans\';' + (k === '✓' ? 'background:#1F5D3F;color:#EAF3EC' : k === '⌫' ? 'background:rgba(23,24,20,.06);color:#4C4F47;font-size:16px' : 'background:#fff;color:#171814;box-shadow:0 1px 0 rgba(23,24,20,.09)'),
+      go: k === '⌫' ? () => this.setState({ amount: S.amount.slice(0, -1) })
+        : k === '✓' ? this.go('home')
+        : k === '' ? () => {}
+        : () => this.setState({ amount: (S.amount === '0' ? '' : S.amount) + k })
+    }));
+
+    const tagList = [['Groceries', '#E6F1EA', '#1F5D3F', '24 uses'], ['Dining', '#FBF3E2', '#8A5A12', '31 uses'], ['Shopping', '#F3E9F3', '#6B3F6B', '12 uses'], ['Transport', '#E4EAF6', '#2A4A7C', '48 uses'], ['Utilities & Bills', '#EDECE6', '#4C4F47', '9 uses'], ['Rent & Housing', '#FBEFEB', '#A8402C', '7 uses'], ['Salary & Income', '#E6F1EA', '#1F5D3F', '7 uses'], ['Investments', '#E7EEF9', '#31558A', '14 uses']];
+    const acctList = [['HDFC Bank · Savings', this.fmt(124500), 'H'], ['HDFC Bank · Fixed Deposit', this.fmt(300000), 'H'], ['HDFC Bank · Salary', this.fmt(18200), 'H'], ['ICICI Bank · Savings', this.fmt(68300), 'I'], ['Cash Wallet', this.fmt(4250), 'C'], ['ICICI Credit Card', 'Outstanding ' + this.fmt(31450), 'I']];
+    const sheetItems = S.sheet === 'tag'
+      ? tagList.map(([label, bg, fg, meta]) => ({
+          label, meta, glyph: label[0], on: S.tag === label,
+          dot: 'width:30px;height:30px;border-radius:9px;flex:none;background:' + bg + ';color:' + fg + ';display:flex;align-items:center;justify-content:center;font:600 12px \'DM Sans\'',
+          style: 'display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:13px;background:#fff;border:1px solid ' + (S.tag === label ? '#1F5D3F' : 'rgba(23,24,20,.09)') + ';cursor:pointer',
+          go: () => this.setState({ tag: label, sheet: null })
+        }))
+      : acctList.map(([label, meta, glyph]) => ({
+          label, meta, glyph, on: S.from === label,
+          dot: 'width:30px;height:30px;border-radius:9px;flex:none;background:#EDECE6;color:#4C4F47;display:flex;align-items:center;justify-content:center;font:700 12px \'DM Sans\'',
+          style: 'display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:13px;background:#fff;border:1px solid ' + (S.from === label ? '#1F5D3F' : 'rgba(23,24,20,.09)') + ';cursor:pointer',
+          go: () => this.setState({ from: label, sheet: null })
+        }));
+
+    const tagTone = (tagList.find(t => t[0] === S.tag) || tagList[0]);
+
+    return {
+      nav, tabs, showSpec: this.props.showSpec !== false, specTitle: sp.title, specPurpose: sp.purpose, specBlocks,
+      isLock: screen === 'lock', isHome: screen === 'home', isAccounts: screen === 'accounts',
+      isAcct: screen === 'acct', isAdd: screen === 'add', isTxns: screen === 'txns',
+      isOnboard: screen === 'onboarding', isCard: screen === 'card', isStatements: screen === 'statements',
+      isStatement: screen === 'statement', isTxn: screen === 'txn', isBalance: screen === 'balance',
+      isRecurring: screen === 'recurring', isStats: screen === 'stats', isTags: screen === 'tags',
+      isMore: screen === 'more', isStates: screen === 'states',
+      showNav: ['home', 'accounts', 'txns', 'acct', 'stats', 'recurring', 'more', 'card'].indexOf(screen) >= 0,
+      unlock: this.go('home'), goHome: this.go('home'), goAccounts: this.go('accounts'), goMore: this.go('more'),
+      goStats: this.go('stats'), goTxns: this.go('txns'), goRecurring: this.go('recurring'), goCard: this.go('card'),
+      goAdd: this.go('add'), goAddAccount: this.go('onboarding'), goArchived: this.go('accounts'),
+      goBalanceUpdate: this.go('balance'), goAcct: this.go('acct'),
+      goStatements: this.go('statements'), goStatement: this.go('statement'),
+      cardTxns: [
+        { t: 'Uber to office', amt: -318, acct: 'ICICI Credit Card', tag: 'Transport', kind: 'expense', flag: '' },
+        { t: 'Swiggy — dinner', amt: -640, acct: 'ICICI Credit Card', tag: 'Dining', kind: 'expense', flag: '' },
+        { t: 'Myntra return refund', amt: 1299, acct: 'ICICI Credit Card', tag: 'Shopping', kind: 'refund', flag: '' },
+        { t: 'Credit card payment', amt: 18500, acct: 'from HDFC Savings', tag: 'Transfer', kind: 'transfer', flag: '' }
+      ].map((t, i, a) => this.txnRow(t, i, a.length)),
+      stmtTxns: [
+        { t: 'Amazon — monitor stand', amt: -4299, acct: 'ICICI Credit Card', tag: 'Shopping', kind: 'expense', flag: '' },
+        { t: 'Indigo — BLR to DEL', amt: -8740, acct: 'ICICI Credit Card', tag: 'Transport', kind: 'expense', flag: '' },
+        { t: 'Zomato — team lunch', amt: -1860, acct: 'ICICI Credit Card', tag: 'Dining', kind: 'expense', flag: '' },
+        { t: 'Myntra return refund', amt: 1299, acct: 'after generation', tag: 'Shopping', kind: 'refund', flag: '' }
+      ].map((t, i, a) => this.txnRow(t, i, a.length)),
+      statements: [
+        { period: '19 Jun – 18 Jul', meta: 'Due 5 Aug · ₹19,270 remaining', amt: this.fmt(37770), status: 'Partially paid', chipBg: '#FBF3E2', chipFg: '#8A5A12' },
+        { period: '19 May – 18 Jun', meta: 'Paid 3 Jul from HDFC Savings', amt: this.fmt(24180), status: 'Paid', chipBg: '#E6F1EA', chipFg: '#1F5D3F' },
+        { period: '19 Apr – 18 May', meta: 'Paid 2 Jun from HDFC Savings', amt: this.fmt(41260), status: 'Paid', chipBg: '#E6F1EA', chipFg: '#1F5D3F' },
+        { period: '19 Mar – 18 Apr', meta: 'Paid 11 days late', amt: this.fmt(18940), status: 'Paid late', chipBg: '#EDECE6', chipFg: '#6B6E66' }
+      ].map(s => ({ ...s, chip: 'display:inline-block;margin-top:5px;font:600 9px \'DM Sans\';letter-spacing:.06em;text-transform:uppercase;padding:3px 7px;border-radius:5px;background:' + s.chipBg + ';color:' + s.chipFg })),
+      txnFields: [
+        ['Type', 'Expense'], ['From', 'HDFC Bank · Savings'], ['Tag', 'Groceries'],
+        ['Description', 'Weekly grocery run'], ['Recurring', 'Not linked'], ['Created', '26 Jul, 7:42 pm · edited once']
+      ].map(([k, v], i, a) => ({ k, v, row: 'display:flex;justify-content:space-between;gap:12px;padding:12px 14px' + (i < a.length - 1 ? ';border-bottom:1px solid rgba(23,24,20,.07)' : '') })),
+      recurList: [
+        { title: 'Rent — Koramangala', amt: this.fmt(32000), next: '1 Aug', meta: 'Monthly on the 1st · automatic', route: 'HDFC Bank · Savings → expense', chip: 'Auto', tone: ['#FBEFEB', '#A8402C', '−'], note: '', actions: ['Skip next', 'Pause', 'Edit'] },
+        { title: 'SIP — Nifty 50 index', amt: this.fmt(15000), next: '5 Aug', meta: 'Monthly on the 5th · review before adding', route: 'HDFC Savings → Groww · Mutual Funds', chip: 'Review', tone: ['#E4EAF6', '#2A4A7C', '⇄'], note: 'HDFC Savings will be short by ₹2,100 on 5 Aug. Nothing is created automatically — you will be asked to confirm.', actions: ['Change source', 'Skip next', 'Edit'] },
+        { title: 'LIC premium', amt: this.fmt(4800), next: '31 Jul', meta: 'Monthly on the 31st · automatic', route: 'HDFC Bank · Savings → expense', chip: 'Auto', tone: ['#FBEFEB', '#A8402C', '−'], note: 'Shorter months fall back to the last day — 28 Feb, 30 Apr, 30 Jun.', actions: ['Skip next', 'Pause', 'Edit'] },
+        { title: 'Maid salary', amt: this.fmt(4000), next: 'Blocked', meta: 'Monthly on the 3rd · automatic', route: 'Kotak Savings (archived) → expense', chip: 'Blocked', tone: ['#FBEFEB', '#A8402C', '!'], note: 'The source account was archived on 14 Jul. Pick a new source or end the schedule — no entries are being created.', actions: ['Pick new source', 'End schedule'] },
+        { title: 'Netflix', amt: this.fmt(649), next: '12 Aug', meta: 'Monthly on the 12th · automatic', route: 'ICICI Credit Card → expense', chip: 'Auto', tone: ['#FBEFEB', '#A8402C', '−'], note: '', actions: ['Skip next', 'Pause', 'Edit'] }
+      ].map(r => ({
+        ...r, glyph: r.tone[2],
+        icon: 'width:32px;height:32px;border-radius:10px;flex:none;background:' + r.tone[0] + ';color:' + r.tone[1] + ';display:flex;align-items:center;justify-content:center;font:600 14px \'DM Sans\'',
+        card: 'background:#fff;border:1px solid ' + (r.chip === 'Blocked' ? 'rgba(168,64,44,.28)' : 'rgba(23,24,20,.09)') + ';border-radius:15px;padding:13px',
+        chipStyle: 'font:600 8.5px \'DM Sans\';letter-spacing:.06em;text-transform:uppercase;padding:2px 5px;border-radius:5px;background:' + (r.chip === 'Auto' ? '#E6F1EA' : r.chip === 'Review' ? '#FBF3E2' : '#FBEFEB') + ';color:' + (r.chip === 'Auto' ? '#1F5D3F' : r.chip === 'Review' ? '#8A5A12' : '#A8402C')
+      })),
+      periods: ['This month', 'Last month', '3 months', '6 months', 'This year', 'Custom'].map(l => ({ label: l, style: chip(S.period === l || (!S.period && l === 'This month')), go: () => this.setState({ period: l }) })),
+      tagBars: [
+        ['Rent & Housing', 32000, '#1F5D3F'], ['Groceries', 9840, '#2A4A7C'], ['Dining', 6420, '#8A5A12'],
+        ['Utilities & Bills', 4310, '#6B3F6B'], ['Transport', 3890, '#31558A'], ['Other · 5 tags', 5380, '#8A8D84']
+      ].map(([label, v, c]) => ({ label, amt: this.fmt(v), pct: Math.round(v / 61840 * 100) + '%', bar: 'height:100%;width:' + Math.round(v / 32000 * 100) + '%;background:' + c + ';border-radius:4px' })),
+      months: [['Feb', 62, 44], ['Mar', 68, 51], ['Apr', 64, 58], ['May', 71, 46], ['Jun', 66, 62], ['Jul', 100, 47]].map(([label, i, o]) => ({
+        label,
+        inBar: 'width:9px;height:' + i + '%;background:#1F5D3F;border-radius:3px 3px 0 0',
+        outBar: 'width:9px;height:' + o + '%;background:#C9836F;border-radius:3px 3px 0 0'
+      })),
+      largest: [
+        ['Rent — Koramangala', '15 Jul · Rent & Housing · HDFC Savings', 32000],
+        ['Indigo — BLR to DEL', '9 Jul · Transport · ICICI Card', 8740],
+        ['Amazon — monitor stand', '6 Jul · Shopping · ICICI Card', 4299]
+      ].map(([title, meta, v], i, a) => ({ title, meta, amt: this.fmt(v), row: 'display:flex;align-items:center;gap:11px;padding:12px 14px' + (i < a.length - 1 ? ';border-bottom:1px solid rgba(23,24,20,.07)' : '') })),
+      tagRows: tagList.map(([label, bg, fg, meta]) => ({
+        label, meta: meta + (label === 'Groceries' ? ' · default' : ''), glyph: label[0],
+        dot: 'width:32px;height:32px;border-radius:10px;flex:none;background:' + bg + ';color:' + fg + ';display:flex;align-items:center;justify-content:center;font:600 13px \'DM Sans\''
+      })),
+      moreGroups: [
+        { title: 'Ledger', items: [['Transactions', '', '', 'txns'], ['Recurring transactions', '6 active', '', 'recurring'], ['Tags', '11', '', 'tags']] },
+        { title: 'Preferences', items: [['Currency', '₹ INR', 'Indian grouping · 1,24,500', ''], ['Date format', '26 Jul 2026', '', ''], ['Start of week', 'Monday', '', ''], ['Financial month starts', '1st', '', ''], ['Appearance', 'System', '', ''], ['Hidden balances', 'On unlock only', '', '']] },
+        { title: 'Security', items: [['App lock', 'Face ID', '', 'lock'], ['Lock after', 'Immediately', '', ''], ['Change passcode', '', '', '']] },
+        { title: 'Data', items: [['Receipt storage', '38 files · 14 MB', '', ''], ['Export data', 'CSV, JSON', '', ''], ['Import or restore', '', '', ''], ['Cloud backup', 'Unavailable', 'Not implemented in this version — nothing is backed up automatically', '']] },
+        { title: 'Danger zone', items: [['Delete all data', '', 'Requires typing DELETE and Face ID', 'confirm']] }
+      ].map(g => ({
+        title: g.title,
+        items: g.items.map(([label, value, sub, dest], i, a) => ({
+          label, value, sub,
+          labelStyle: 'font:500 13.5px \'DM Sans\';color:' + (g.title === 'Danger zone' ? '#A8402C' : '#171814'),
+          row: 'display:flex;align-items:center;gap:12px;padding:13px 14px;cursor:pointer' + (i < a.length - 1 ? ';border-bottom:1px solid rgba(23,24,20,.07)' : ''),
+          go: dest === 'confirm' ? () => this.setState({ confirm: 'wipe' }) : dest ? this.go(dest) : () => {}
+        }))
+      })),
+      confirm: !!S.confirm,
+      confirmTitle: S.confirm === 'wipe' ? 'Delete all data?' : S.confirm === 'paid' ? 'Mark statement as paid?' : 'Delete this transaction?',
+      confirmBody: S.confirm === 'wipe'
+        ? 'This erases 6 accounts, 214 transactions, 6 schedules and 38 receipts from this device. There is no backup and no way to undo it. You will type DELETE and confirm with Face ID next.'
+        : S.confirm === 'paid'
+        ? 'The statement will show as paid, but no money moves and no account balance changes — ₹17,971 will stay on your HDFC Savings. Record a transfer instead if you actually paid it.'
+        : 'HDFC Bank · Savings will go back up from ₹1,24,500 to ₹1,26,960. July spending drops by ₹2,460 and the Groceries total changes.',
+      confirmLabel: S.confirm === 'wipe' ? 'Continue' : S.confirm === 'paid' ? 'Mark paid' : 'Delete',
+      confirmCta: 'flex:1;height:44px;border-radius:12px;font:600 13px \'DM Sans\';display:flex;align-items:center;justify-content:center;cursor:pointer;background:' + (S.confirm === 'paid' ? '#15170F' : '#A8402C') + ';color:#F7EFEC',
+      closeConfirm: () => this.setState({ confirm: null }),
+      openDelete: () => this.setState({ confirm: 'del' }), openMarkPaid: () => this.setState({ confirm: 'paid' }),
+      toggleHidden: () => this.setState({ hidden: !S.hidden }),
+      nwStr: this.m(assets - liab), assetsStr: this.m(assets), liabStr: this.m(liab),
+      incStr: this.m(132400), spdStr: this.m(61840), overdue: true,
+      quick: quickDefs.map(([label, glyph, bg, fg, dest]) => ({
+        label, glyph, go: this.go(dest === 'balance' ? 'acct' : dest),
+        dot: 'width:30px;height:30px;border-radius:10px;background:' + bg + ';color:' + fg + ';display:flex;align-items:center;justify-content:center;font:600 15px \'DM Sans\''
+      })),
+      homeAccounts: homeAcc.map((a, i) => ({
+        name: a.name, initial: a.initial, badge: this.badge(a.tone),
+        sub: a.type + ' · ' + a.subs + (a.subs > 1 ? ' sub-accounts' : ' sub-account'),
+        amt: this.m(a.bal), amtStyle: 'font:600 14px \'DM Sans\';color:#171814',
+        meta: 'Updated ' + a.meta.toLowerCase(),
+        rowStyle: 'display:flex;align-items:center;gap:11px;padding:12px 14px;cursor:pointer' + (i < homeAcc.length - 1 ? ';border-bottom:1px solid rgba(23,24,20,.07)' : ''),
+        go: this.go('acct')
+      })),
+      acctCount: 'All ' + D.accounts.length + ' →',
+      txnCount: D.txns.length + ' of 24 loaded',
+      txnIn: '+' + this.fmt(D.txns.filter(t => t.kind === 'income').reduce((s, t) => s + t.amt, 0)),
+      txnOut: '−' + this.fmt(D.txns.filter(t => t.kind === 'expense').reduce((s, t) => s + Math.abs(t.amt), 0) - D.txns.filter(t => t.kind === 'refund').reduce((s, t) => s + t.amt, 0)),
+      upcoming: [
+        { day: '31', mon: 'Jul', title: 'LIC premium', meta: 'Monthly · falls on last day in short months', amt: this.m(4800), card: 'display:flex;align-items:center;gap:12px;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:14px;padding:12px 14px;cursor:pointer' },
+        { day: '01', mon: 'Aug', title: 'Rent — Koramangala', meta: 'Monthly · automatic · HDFC Savings', amt: this.m(32000), card: 'display:flex;align-items:center;gap:12px;background:#fff;border:1px solid rgba(23,24,20,.09);border-radius:14px;padding:12px 14px;cursor:pointer' },
+        { day: '05', mon: 'Aug', title: 'SIP — Nifty index', meta: 'Review before adding · balance short by ₹2,100', amt: this.m(15000), card: 'display:flex;align-items:center;gap:12px;background:#FBF3E2;border:1px solid rgba(138,90,18,.22);border-radius:14px;padding:12px 14px;cursor:pointer' }
+      ],
+      recent: D.txns.slice(0, 4).map((t, i) => this.txnRow(t, i, 4)),
+      acctFilters: ['All', 'Bank & cash', 'Investments', 'Credit cards'].map(l => ({ label: l, style: chip(S.acctFilter === l), go: () => this.setState({ acctFilter: l }) })),
+      acctGroups: groups,
+      hdfcTotal: this.m(442700),
+      hdfcSubs: [
+        { name: 'Savings', meta: 'Updated 24 Jul', amt: this.m(124500), rowStyle: 'display:flex;align-items:center;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07);cursor:pointer' },
+        { name: 'Fixed Deposit', meta: 'Matures 12 Mar 2027 · updated 18 Jul', amt: this.m(300000), rowStyle: 'display:flex;align-items:center;padding:13px 14px;border-bottom:1px solid rgba(23,24,20,.07);cursor:pointer' },
+        { name: 'Salary Account', meta: 'Updated 1 Jul', amt: this.m(18200), rowStyle: 'display:flex;align-items:center;padding:13px 14px;cursor:pointer' }
+      ],
+      hdfcTxns: D.txns.filter(t => t.acct.indexOf('HDFC') >= 0).slice(0, 4).map((t, i, arr) => this.txnRow(t, i, Math.min(4, arr.length))),
+      txnFilters: ['All', 'Expenses', 'Income', 'Transfers', 'Refunds'].map(l => ({ label: l, style: chip(S.txnFilter === l), go: () => this.setState({ txnFilter: l }) })),
+      txnDays,
+      types: [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']].map(([id, label]) => ({
+        label, go: () => this.setState({ type: id }),
+        style: 'flex:1;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font:600 12.5px \'DM Sans\';cursor:pointer;' + (S.type === id ? 'background:#fff;color:#171814;box-shadow:0 1px 2px rgba(23,24,20,.12)' : 'color:#6B6E66')
+      })),
+      keys,
+      amtLabel: S.type === 'income' ? 'Amount received' : S.type === 'transfer' ? 'Amount to move' : 'Amount spent',
+      amtDisplay: (S.type === 'income' ? '+ ' : S.type === 'expense' ? '− ' : '') + this.fmt(amtNum),
+      amtStyle: 'font:400 52px/1.1 \'Instrument Serif\';margin-top:8px;color:' + (S.type === 'income' ? '#1F5D3F' : '#171814'),
+      amtHelp: amtNum ? 'Tap the amount to edit · long-press for a quick calculator' : 'Enter an amount to continue',
+      saveStyle: 'height:32px;padding:0 14px;border-radius:10px;font:600 13px \'DM Sans\';display:flex;align-items:center;cursor:pointer;' + (amtNum ? 'background:#1F5D3F;color:#EAF3EC' : 'background:#EAE9E3;color:#A0A398'),
+      titleVal: S.type === 'income' ? 'Freelance retainer' : S.type === 'transfer' ? 'To Fixed Deposit' : 'BigBasket groceries',
+      fromLabel: S.type === 'income' ? 'To' : 'From', fromVal: S.from, showTo: isTransfer, toVal: S.to,
+      tagVal: isTransfer ? 'Transfer — excluded from analytics' : S.tag,
+      tagChip: 'display:inline-flex;align-items:center;font:500 12px \'DM Sans\';padding:4px 9px;border-radius:8px;background:' + (isTransfer ? '#EDECE6' : tagTone[1]) + ';color:' + (isTransfer ? '#6B6E66' : tagTone[2]),
+      cardNote: cardSpend, save: this.go('home'),
+      openTagSheet: () => this.setState({ sheet: 'tag' }), openAcctSheet: () => this.setState({ sheet: 'acct' }),
+      closeSheet: () => this.setState({ sheet: null }),
+      sheet: !!S.sheet, sheetTitle: S.sheet === 'tag' ? 'Choose a tag' : 'Choose account',
+      sheetSearch: S.sheet === 'tag' ? 'Search 11 tags' : 'Search accounts and sub-accounts',
+      sheetItems
+    };
+  }
+}
+</script>
+</body>
+</html>

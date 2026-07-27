@@ -1,0 +1,247 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../domain/enums.dart';
+import '../../domain/models/ledger_transaction.dart';
+import 'firestore_refs.dart';
+
+/// Writes transactions and applies their balance effects **atomically** — the
+/// ledger row and the affected sub-account balances are committed in one
+/// Firestore transaction, so a transaction never exists with only some of its
+/// effects applied (invariant, ADR-0002).
+///
+/// Sign convention for a sub-account's `currentBalanceMinor`:
+/// - expense: source −amount
+/// - income: destination +amount
+/// - transfer: source −amount, destination +amount
+/// - refund: destination +amount (reduces card outstanding, which is negative)
+/// - adjustment: destination set-delta (handled by the reconcile flow, not here)
+class TransactionWriter {
+  TransactionWriter(this._db, this.refs);
+  final FirebaseFirestore _db;
+  final FirestoreRefs refs;
+
+  Future<void> create(LedgerTransaction txn) async {
+    _validate(txn);
+    await _db.runTransaction((tx) async {
+      final txnRef = refs.transactions.doc(txn.id);
+
+      // Compute per-sub-account deltas.
+      final deltas = _deltas(txn);
+
+      // Read current balances, then apply.
+      final current = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+      for (final entry in deltas.entries) {
+        final ref = refs
+            .subAccounts(entry.key.accountId)
+            .doc(entry.key.subAccountId);
+        current[entry.key.subAccountId] = await tx.get(ref);
+      }
+
+      for (final entry in deltas.entries) {
+        final snap = current[entry.key.subAccountId]!;
+        final prev = (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+        tx.update(
+          refs.subAccounts(entry.key.accountId).doc(entry.key.subAccountId),
+          {
+            'currentBalanceMinor': prev + entry.value,
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+        );
+      }
+
+      tx.set(txnRef, {
+        ...txn.toMap(),
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// Updates an existing transaction, re-diffing its balance effects
+  /// **atomically**. The previous effects are reversed and the new ones applied
+  /// in one Firestore transaction, so balances stay exactly consistent even when
+  /// the amount, kind, accounts, or tag change. The document id is preserved and
+  /// `createdAt` is left untouched.
+  Future<void> update(LedgerTransaction previous, LedgerTransaction updated) async {
+    if (previous.id != updated.id) {
+      throw ArgumentError('update must preserve the transaction id');
+    }
+    _validate(updated);
+    await _db.runTransaction((tx) async {
+      final net = updateNetDeltas(previous, updated);
+
+      // Firestore requires all reads before any writes.
+      final snaps = <AccountRef, DocumentSnapshot<Map<String, dynamic>>>{};
+      for (final ref in net.keys) {
+        snaps[ref] =
+            await tx.get(refs.subAccounts(ref.accountId).doc(ref.subAccountId));
+      }
+      net.forEach((ref, delta) {
+        if (delta == 0) return;
+        final prev = (snaps[ref]!.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+        tx.update(refs.subAccounts(ref.accountId).doc(ref.subAccountId), {
+          'currentBalanceMinor': prev + delta,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+
+      tx.update(refs.transactions.doc(updated.id), {
+        ...updated.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// Deletes a transaction and reverses its balance effects exactly once.
+  Future<void> delete(LedgerTransaction txn) async {
+    await _db.runTransaction((tx) async {
+      final deltas = _deltas(txn);
+      for (final entry in deltas.entries) {
+        final ref =
+            refs.subAccounts(entry.key.accountId).doc(entry.key.subAccountId);
+        final snap = await tx.get(ref);
+        final prev = (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+        tx.update(ref, {
+          'currentBalanceMinor': prev - entry.value, // reverse
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      // Soft-delete (tombstone) to preserve audit + keep queries consistent.
+      tx.update(refs.transactions.doc(txn.id), {
+        'deleted': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// Reconciles a sub-account's recorded balance to [actualMinor].
+  ///
+  /// - [asCorrection] true: set the balance and append an immutable
+  ///   `balanceAdjustments` audit record. Excluded from income/spending.
+  /// - false: represent the difference as a real income/expense entry so it
+  ///   shows in analytics. Either way the previous balance is preserved in the
+  ///   audit trail (no silent overwrite).
+  Future<void> reconcile({
+    required AccountRef subAccount,
+    required int actualMinor,
+    required bool asCorrection,
+    DateTime? effectiveDate,
+    String? note,
+  }) async {
+    await _db.runTransaction((tx) async {
+      final subRef =
+          refs.subAccounts(subAccount.accountId).doc(subAccount.subAccountId);
+      final snap = await tx.get(subRef);
+      final previous =
+          (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+      final diff = actualMinor - previous;
+      if (diff == 0) return;
+
+      tx.set(refs.balanceAdjustments.doc(), {
+        'subAccountId': subAccount.subAccountId,
+        'accountId': subAccount.accountId,
+        'previousMinor': previous,
+        'newMinor': actualMinor,
+        'diffMinor': diff,
+        'kind': asCorrection ? 'correction' : 'transaction',
+        'effectiveDate': (effectiveDate ?? DateTime.now()).toIso8601String(),
+        'note': note,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      if (!asCorrection) {
+        final positive = diff > 0;
+        tx.set(
+          refs.transactions.doc('t_recon_${subAccount.subAccountId}_'
+              '${(effectiveDate ?? DateTime.now()).millisecondsSinceEpoch}'),
+          {
+            'kind': positive ? 'income' : 'expense',
+            'title': positive ? 'Balance increase' : 'Balance decrease',
+            'amountMinor': diff.abs(),
+            'currency': 'INR',
+            'date': (effectiveDate ?? DateTime.now()).toIso8601String(),
+            if (positive)
+              'destination': subAccount.toMap()
+            else
+              'source': subAccount.toMap(),
+            'creationSource': 'system',
+            'deleted': false,
+            'schemaVersion': 1,
+            'createdAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+        );
+      }
+
+      tx.update(subRef, {
+        'currentBalanceMinor': actualMinor,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  Map<AccountRef, int> _deltas(LedgerTransaction txn) => balanceDeltas(txn);
+
+  /// The net per-sub-account balance change when replacing [previous] with
+  /// [updated]: `newDeltas − oldDeltas`, combined across all affected refs.
+  /// Zero-net refs are retained (callers skip them). Pure and unit-tested so
+  /// the edit re-diff is verified independently of Firestore.
+  static Map<AccountRef, int> updateNetDeltas(
+    LedgerTransaction previous,
+    LedgerTransaction updated,
+  ) {
+    final net = <AccountRef, int>{};
+    balanceDeltas(previous).forEach((ref, v) => net[ref] = (net[ref] ?? 0) - v);
+    balanceDeltas(updated).forEach((ref, v) => net[ref] = (net[ref] ?? 0) + v);
+    return net;
+  }
+
+  /// Pure mapping of a transaction to signed minor-unit deltas keyed by the
+  /// affected sub-account ref. Exposed (and unit-tested) so the balance-effect
+  /// invariant is verified independently of Firestore.
+  static Map<AccountRef, int> balanceDeltas(LedgerTransaction txn) {
+    final amt = txn.amountMinor;
+    switch (txn.kind) {
+      case TransactionKind.expense:
+        return {if (txn.source != null) txn.source!: -amt};
+      case TransactionKind.income:
+        return {if (txn.destination != null) txn.destination!: amt};
+      case TransactionKind.transfer:
+        return {
+          if (txn.source != null) txn.source!: -amt,
+          if (txn.destination != null) txn.destination!: amt,
+        };
+      case TransactionKind.refund:
+        return {if (txn.destination != null) txn.destination!: amt};
+      case TransactionKind.adjustment:
+        return {if (txn.destination != null) txn.destination!: amt};
+    }
+  }
+
+  void _validate(LedgerTransaction txn) {
+    if (txn.amountMinor < 0) {
+      throw ArgumentError('amount must be a positive magnitude');
+    }
+    switch (txn.kind) {
+      case TransactionKind.expense:
+        if (txn.source == null) throw ArgumentError('expense requires a source');
+      case TransactionKind.income:
+        if (txn.destination == null) {
+          throw ArgumentError('income requires a destination');
+        }
+      case TransactionKind.transfer:
+        if (txn.source == null || txn.destination == null) {
+          throw ArgumentError('transfer requires source and destination');
+        }
+        if (txn.source!.subAccountId == txn.destination!.subAccountId) {
+          throw ArgumentError('transfer source and destination must differ');
+        }
+      case TransactionKind.refund:
+        if (txn.destination == null) {
+          throw ArgumentError('refund requires a destination');
+        }
+      case TransactionKind.adjustment:
+        break;
+    }
+  }
+}

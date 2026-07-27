@@ -1,0 +1,693 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_typography.dart';
+import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
+import '../../data/ledger_repository.dart';
+import '../../data/providers.dart';
+import '../../domain/enums.dart';
+import '../../domain/models/account.dart';
+import '../../domain/models/recurring_rule.dart';
+import '../transactions/add_transaction_screen.dart';
+import '../../widgets/common.dart';
+import '../../widgets/money_text.dart';
+import '../../widgets/transaction_row.dart';
+
+/// Home dashboard — "where do I stand": net worth first, then flow, accounts,
+/// obligations, activity.
+class HomeScreen extends ConsumerWidget {
+  const HomeScreen({super.key, this.onOpenAccounts, this.onOpenStats, this.onOpenActivity});
+
+  final VoidCallback? onOpenAccounts;
+  final VoidCallback? onOpenStats;
+  final VoidCallback? onOpenActivity;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repo = ref.watch(ledgerRepositoryProvider);
+    final summary = ref.watch(summaryProvider);
+    final hidden = ref.watch(hiddenBalanceProvider);
+    final recent = repo.transactions.take(4).toList();
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 116),
+        children: [
+          _Header(
+            hidden: hidden,
+            onToggleHidden: () => ref.read(hiddenBalanceProvider.notifier).toggle(),
+            onMore: () => context.push('/more'),
+          ),
+          const SizedBox(height: Insets.lg),
+          _NetWorthCard(summary: summary, hidden: hidden),
+          if (_overdue(repo) case final ov?) ...[
+            const SizedBox(height: Insets.md),
+            _OverdueBanner(info: ov, onTap: () => context.push('/card', extra: ov.cardId)),
+          ],
+          const SizedBox(height: Insets.lg),
+          const _QuickActions(),
+          const SizedBox(height: Insets.section),
+          _ThisMonth(summary: summary, hidden: hidden, onStats: onOpenStats),
+          const SizedBox(height: Insets.section),
+          _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
+          if (_upcoming(repo).isNotEmpty) ...[
+            const SizedBox(height: Insets.section),
+            _ComingUp(repo: repo, items: _upcoming(repo)),
+          ],
+          const SizedBox(height: Insets.section),
+          _Recent(repo: repo, hidden: hidden, transactions: recent, onHistory: onOpenActivity),
+        ],
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.hidden, required this.onToggleHidden, this.onMore});
+  final bool hidden;
+  final VoidCallback onToggleHidden;
+  final VoidCallback? onMore;
+
+  static const _weekdays = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'
+  ];
+  static const _months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final greeting = now.hour < 12
+        ? 'Good morning'
+        : (now.hour < 17 ? 'Good afternoon' : 'Good evening');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Insets.xl, 0, Insets.xl, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${_weekdays[now.weekday - 1]}, ${now.day} ${_months[now.month - 1]}',
+                    style: AppType.sans(12,
+                        weight: FontWeight.w500, color: AppColors.textTertiary)),
+                const SizedBox(height: 3),
+                Text(greeting,
+                    style: AppType.sans(19, weight: FontWeight.w600, height: 1.3)),
+              ],
+            ),
+          ),
+          _IconSquare(
+            tooltip: hidden ? 'Show amounts' : 'Hide amounts',
+            onTap: onToggleHidden,
+            icon: hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          ),
+          const SizedBox(width: 8),
+          _IconSquare(icon: Icons.more_horiz, onTap: onMore),
+        ],
+      ),
+    );
+  }
+}
+
+class _IconSquare extends StatelessWidget {
+  const _IconSquare({required this.icon, this.onTap, this.tooltip});
+  final IconData icon;
+  final VoidCallback? onTap;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 38,
+        height: 38,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(Radii.badge),
+          border: Border.all(color: AppColors.hairline),
+        ),
+        child: Icon(icon, size: 18, color: AppColors.neutralFg),
+      ),
+    );
+    return tooltip == null ? w : Tooltip(message: tooltip!, child: w);
+  }
+}
+
+class _NetWorthCard extends StatelessWidget {
+  const _NetWorthCard({required this.summary, required this.hidden});
+  final NetWorthSummary summary;
+  final bool hidden;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+        decoration: BoxDecoration(
+          color: AppColors.inkCard,
+          borderRadius: BorderRadius.circular(Radii.heroCard),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Text('NET WORTH',
+                  style: AppType.sans(11.5,
+                      weight: FontWeight.w500,
+                      color: AppColors.textOnInk.withValues(alpha: .55),
+                      letterSpacing: .7)),
+              const SizedBox(width: 6),
+              Text('· manual',
+                  style: AppType.sans(10,
+                      color: AppColors.textOnInk.withValues(alpha: .4))),
+            ]),
+            const SizedBox(height: 9),
+            MoneyText(summary.netWorth,
+                serif: true,
+                serifSize: 46,
+                color: AppColors.textOnInk,
+                hidden: hidden,
+                semanticPrefix: 'Net worth'),
+            const SizedBox(height: 8),
+            Builder(builder: (context) {
+              final flow = summary.cashFlow.minorUnits;
+              final up = flow >= 0;
+              return Row(children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                      color: (up ? AppColors.greenSoft : AppColors.terracottaOnInk)
+                          .withValues(alpha: .16),
+                      borderRadius: BorderRadius.circular(7)),
+                  child: Text(
+                      hidden
+                          ? '••••'
+                          : '${up ? '▲' : '▼'} ${MoneyFormatter.withFlowSign(summary.cashFlow)}',
+                      style: AppType.sans(11.5,
+                          weight: FontWeight.w600,
+                          color: up ? AppColors.greenOnInk : AppColors.terracottaOnInk)),
+                ),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text('cash flow this month',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.sans(11.5,
+                          color: AppColors.textOnInk.withValues(alpha: .5))),
+                ),
+              ]);
+            }),
+            const SizedBox(height: 18),
+            Row(children: [
+              Expanded(
+                  child: _MiniStat(
+                      label: 'ASSETS',
+                      child: MoneyText(summary.assets,
+                          hidden: hidden,
+                          color: AppColors.textOnInk,
+                          style: AppType.sans(16, weight: FontWeight.w600, numeric: true)))),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: _MiniStat(
+                      label: 'CARD DEBT',
+                      child: MoneyText(-summary.liabilities,
+                          hidden: hidden,
+                          color: AppColors.terracottaOnInk,
+                          style: AppType.sans(16, weight: FontWeight.w600, numeric: true)))),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  const _MiniStat({required this.label, required this.child});
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: .06),
+          borderRadius: BorderRadius.circular(13)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label,
+            style: AppType.sans(10.5,
+                weight: FontWeight.w500,
+                color: AppColors.textOnInk.withValues(alpha: .5),
+                letterSpacing: .5)),
+        const SizedBox(height: 6),
+        child,
+      ]),
+    );
+  }
+}
+
+/// A real overdue credit-card statement surfaced on Home.
+class _OverdueInfo {
+  const _OverdueInfo({
+    required this.cardId,
+    required this.cardName,
+    required this.remainingMinor,
+    required this.dueDate,
+    required this.daysOverdue,
+  });
+  final String cardId;
+  final String cardName;
+  final int remainingMinor;
+  final DateTime dueDate;
+  final int daysOverdue;
+}
+
+/// The most significant overdue statement (largest remaining), or null when
+/// nothing is overdue. Overdue is derived from each statement's due date.
+_OverdueInfo? _overdue(LedgerRepository repo) {
+  final now = DateTime.now();
+  _OverdueInfo? worst;
+  for (final s in repo.statements) {
+    if (s.status(now: now) != StatementStatus.overdue) continue;
+    final due = s.dueDate;
+    if (due == null) continue;
+    final info = _OverdueInfo(
+      cardId: s.cardAccountId,
+      cardName: repo.accountById(s.cardAccountId)?.name ?? 'Card',
+      remainingMinor: s.remaining.minorUnits,
+      dueDate: due,
+      daysOverdue: now.difference(due).inDays,
+    );
+    if (worst == null || info.remainingMinor > worst.remainingMinor) worst = info;
+  }
+  return worst;
+}
+
+class _OverdueBanner extends StatelessWidget {
+  const _OverdueBanner({required this.info, this.onTap});
+  final _OverdueInfo info;
+  final VoidCallback? onTap;
+
+  static String _d(DateTime d) {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${m[d.month - 1]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final days = info.daysOverdue;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: AppColors.terracottaTintBg,
+          borderRadius: BorderRadius.circular(Radii.field),
+          border: Border.all(color: AppColors.terracotta.withValues(alpha: .22)),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.error_outline, size: 18, color: AppColors.terracotta),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${info.cardName} statement overdue by $days day${days == 1 ? '' : 's'}',
+                  style: AppType.sans(13,
+                      weight: FontWeight.w600, color: AppColors.terracottaText)),
+              const SizedBox(height: 2),
+              Text('${MoneyFormatter.magnitude(Money(info.remainingMinor))} was due on ${_d(info.dueDate)} · tap to record a payment',
+                  style: AppType.sans(12, color: const Color(0xFF96574A), numeric: true)),
+            ]),
+          ),
+        ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickActions extends StatelessWidget {
+  const _QuickActions();
+
+  // label, glyph, bg, fg, kind (null → balance-update route).
+  static const _defs = <(String, String, int, int, TransactionKind?)>[
+    ('Expense', '−', 0xFFFBEFEB, 0xFFA8402C, TransactionKind.expense),
+    ('Income', '+', 0xFFE6F1EA, 0xFF1F5D3F, TransactionKind.income),
+    ('Transfer', '⇄', 0xFFE4EAF6, 0xFF2A4A7C, TransactionKind.transfer),
+    ('Update', '=', 0xFFFBF3E2, 0xFF8A5A12, null),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Row(
+        children: [
+          for (final (i, d) in _defs.indexed) ...[
+            if (i != 0) const SizedBox(width: 8),
+            Expanded(
+              child: GestureDetector(
+                onTap: () => d.$5 == null
+                    ? context.push('/balance')
+                    : context.push('/add', extra: AddTransactionArgs(initialKind: d.$5)),
+                child: SurfaceCard(
+                  padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+                  radius: Radii.field,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                          color: Color(d.$3),
+                          borderRadius: BorderRadius.circular(10)),
+                      child: Text(d.$2,
+                          style: AppType.sans(15,
+                              weight: FontWeight.w600, color: Color(d.$4))),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(d.$1,
+                        style: AppType.sans(10.5,
+                            weight: FontWeight.w500,
+                            color: AppColors.neutralFg)),
+                  ]),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ThisMonth extends StatelessWidget {
+  const _ThisMonth({required this.summary, required this.hidden, this.onStats});
+  final NetWorthSummary summary;
+  final bool hidden;
+  final VoidCallback? onStats;
+
+  @override
+  Widget build(BuildContext context) {
+    final inc = summary.monthIncome.minorUnits;
+    final spd = summary.monthSpending.minorUnits;
+    final total = (inc + spd) == 0 ? 1 : (inc + spd);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionHeader('This month', trailing: 'Statistics →', onTrailingTap: onStats),
+        SurfaceCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(children: [
+            Row(children: [
+              Expanded(
+                  child: _Flow(
+                      dot: AppColors.green,
+                      label: 'Income',
+                      child: MoneyText(summary.monthIncome,
+                          hidden: hidden,
+                          style: AppType.sans(17, weight: FontWeight.w600, numeric: true)))),
+              Container(width: 1, height: 34, color: AppColors.hairline),
+              Expanded(
+                  child: _Flow(
+                      dot: AppColors.terracotta,
+                      label: 'Spending',
+                      child: MoneyText(summary.monthSpending,
+                          hidden: hidden,
+                          style: AppType.sans(17, weight: FontWeight.w600, numeric: true)))),
+            ]),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(5),
+              child: Row(children: [
+                Expanded(
+                    flex: (inc / total * 1000).round().clamp(1, 1000),
+                    child: Container(height: 9, color: AppColors.green)),
+                Expanded(
+                    flex: (spd / total * 1000).round().clamp(1, 1000),
+                    child: Container(height: 9, color: AppColors.terracottaSoft)),
+              ]),
+            ),
+            const SizedBox(height: 9),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Flexible(child: _kv('Savings rate ', '${summary.savingsRatePct}%')),
+              const SizedBox(width: 8),
+              Flexible(
+                  child: _kv('Cash flow ', MoneyFormatter.withFlowSign(summary.cashFlow),
+                      color: summary.cashFlow.minorUnits >= 0
+                          ? AppColors.green
+                          : AppColors.terracotta)),
+            ]),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _kv(String k, String v, {Color color = AppColors.textPrimary}) => RichText(
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        text: TextSpan(style: AppType.sans(11.5, color: AppColors.textSecondary), children: [
+          TextSpan(text: k),
+          TextSpan(text: v, style: AppType.sans(11.5, weight: FontWeight.w600, color: color, numeric: true)),
+        ]),
+      );
+}
+
+class _Flow extends StatelessWidget {
+  const _Flow({required this.dot, required this.label, required this.child});
+  final Color dot;
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: dot, borderRadius: BorderRadius.circular(3))),
+        const SizedBox(width: 6),
+        Text(label, style: AppType.sans(11.5, weight: FontWeight.w500, color: AppColors.textSecondary)),
+      ]),
+      const SizedBox(height: 5),
+      child,
+    ]);
+  }
+}
+
+class _AccountsPreview extends StatelessWidget {
+  const _AccountsPreview({required this.repo, required this.hidden, this.onSeeAll});
+  final LedgerRepository repo;
+  final bool hidden;
+  final VoidCallback? onSeeAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final accounts = repo.accounts.take(4).toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionHeader('Accounts',
+            trailing: 'All ${repo.accounts.length} →', onTrailingTap: onSeeAll),
+        SurfaceCard(
+          clip: true,
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            for (final (i, a) in accounts.indexed)
+              _AccountRow(
+                account: a,
+                repo: repo,
+                hidden: hidden,
+                divider: i < accounts.length - 1,
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _AccountRow extends StatelessWidget {
+  const _AccountRow(
+      {required this.account, required this.repo, required this.hidden, this.divider = true});
+  final Account account;
+  final LedgerRepository repo;
+  final bool hidden;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) {
+    final subs = repo.subsOf(account.id).length;
+    final bal = repo.accountBalance(account.id);
+    return InkWell(
+      onTap: () => account.isCard
+          ? context.push('/card', extra: account.id)
+          : context.push('/account/${account.id}'),
+      child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: divider
+          ? const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline)))
+          : null,
+      child: Row(children: [
+        GlyphBadge(glyph: account.initial, tone: account.colorTone),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(account.name,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.rowTitle),
+            const SizedBox(height: 2),
+            Text('${account.type.label} · $subs sub-account${subs == 1 ? '' : 's'}',
+                style: AppType.rowMeta),
+          ]),
+        ),
+        MoneyText(bal.abs,
+            hidden: hidden,
+            color: account.isLiability ? AppColors.terracotta : AppColors.textPrimary,
+            sign: SignMode.none,
+            style: AppType.sans(14, weight: FontWeight.w600, numeric: true)),
+      ]),
+      ),
+    );
+  }
+}
+
+/// The next few recurring occurrences due, soonest first. Ended/paused rules and
+/// past-dated occurrences are excluded; up to four are shown.
+List<RecurringRule> _upcoming(LedgerRepository repo) {
+  final rules = [
+    for (final r in repo.recurringRules)
+      if (r.state == RecurringState.enabled ||
+          r.state == RecurringState.attention)
+        r,
+  ]..sort((a, b) => a.nextOccurrence.compareTo(b.nextOccurrence));
+  return rules.take(4).toList();
+}
+
+class _ComingUp extends StatelessWidget {
+  const _ComingUp({required this.repo, required this.items});
+  final LedgerRepository repo;
+  final List<RecurringRule> items;
+
+  static const _months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+  static String _intervalLabel(RecurringInterval i) => switch (i) {
+        RecurringInterval.daily => 'Daily',
+        RecurringInterval.weekly => 'Weekly',
+        RecurringInterval.monthly => 'Monthly',
+        RecurringInterval.yearly => 'Yearly',
+        RecurringInterval.custom => 'Custom',
+      };
+
+  String _meta(RecurringRule r) {
+    final parts = <String>[_intervalLabel(r.interval)];
+    parts.add(r.mode == RecurringMode.reviewBeforeAdding ? 'review before adding' : 'automatic');
+    if (r.routeLabel.isNotEmpty) parts.add(r.routeLabel);
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionHeader('Coming up', trailing: 'All →', onTrailingTap: () => context.push('/recurring')),
+        for (final (i, r) in items.indexed) ...[
+          if (i != 0) const SizedBox(height: 8),
+          Builder(builder: (context) {
+            final attention = r.state == RecurringState.attention ||
+                r.mode == RecurringMode.reviewBeforeAdding;
+            final d = r.nextOccurrence;
+            return GestureDetector(
+              onTap: () => context.push('/recurring'),
+              child: SurfaceCard(
+                color: attention ? AppColors.amberTintBg : AppColors.surface,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(children: [
+                  SizedBox(
+                    width: 36,
+                    child: Column(children: [
+                      Text(d.day.toString().padLeft(2, '0'),
+                          style: AppType.sans(15, weight: FontWeight.w600)),
+                      Text(_months[d.month - 1],
+                          style: AppType.sans(9.5,
+                              weight: FontWeight.w500,
+                              color: AppColors.textTertiary,
+                              letterSpacing: .6)),
+                    ]),
+                  ),
+                  Container(width: 1, height: 34, color: AppColors.hairline),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(r.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: AppType.sans(13, weight: FontWeight.w500)),
+                      const SizedBox(height: 2),
+                      Text(_meta(r),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.rowMeta),
+                    ]),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(MoneyFormatter.magnitude(r.amount),
+                      style: AppType.sans(13.5, weight: FontWeight.w600, numeric: true)),
+                ]),
+              ),
+            );
+          }),
+        ],
+      ]),
+    );
+  }
+}
+
+class _Recent extends StatelessWidget {
+  const _Recent(
+      {required this.repo,
+      required this.hidden,
+      required this.transactions,
+      this.onHistory});
+  final LedgerRepository repo;
+  final bool hidden;
+  final List transactions;
+  final VoidCallback? onHistory;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionHeader('Recent', trailing: 'History →', onTrailingTap: onHistory),
+        SurfaceCard(
+          clip: true,
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            for (var i = 0; i < transactions.length; i++)
+              TransactionRow(
+                transactions[i],
+                hidden: hidden,
+                onTap: () => context.push('/txn/${transactions[i].id}'),
+                meta:
+                    '${repo.tagById(transactions[i].tagId)?.name ?? transactions[i].kind.label} · ${transactions[i].source?.label ?? transactions[i].destination?.label ?? ''}',
+                divider: i < transactions.length - 1,
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}

@@ -1,0 +1,254 @@
+import '../domain/enums.dart';
+import '../domain/models/ledger_transaction.dart';
+import '../domain/models/recurring_rule.dart';
+import '../domain/recurrence.dart';
+
+/// I/O boundary for the catch-up run, so the planner can be unit-tested against
+/// a fake. Implementations apply balance effects atomically and persist the
+/// rule watermark (see `data/firestore/recurring_catchup_gateway.dart`).
+abstract interface class RecurringCatchupGateway {
+  /// Whether a transaction with [id] already exists (idempotency guard). Must
+  /// see tombstoned/soft-deleted docs too, so a generated-then-deleted
+  /// occurrence is never resurrected.
+  Future<bool> transactionExists(String id);
+
+  /// Creates [txn], applying its sub-account balance deltas atomically.
+  Future<void> createTransaction(LedgerTransaction txn);
+
+  /// Advances the rule's `lastGeneratedAt` + `nextOccurrence`.
+  Future<void> markRuleGenerated(
+    String ruleId, {
+    required DateTime lastGeneratedAt,
+    required DateTime nextOccurrence,
+  });
+}
+
+/// Why a rule produced no generated transactions.
+enum SkipReason {
+  /// Rule is not `enabled` (paused / ended / attention).
+  notEnabled,
+
+  /// Rule is `reviewBeforeAdding` — queued for manual approval, never auto-run.
+  reviewRequired,
+
+  /// A required source/destination sub-account is missing or archived.
+  blockedAccount,
+
+  /// Rule ran fine but nothing was due in the window.
+  nothingDue,
+
+  /// The rule threw while generating (e.g. failed writer validation); flagged
+  /// rather than crashing the whole run.
+  error,
+}
+
+/// Per-rule result of a catch-up run.
+class RuleCatchupResult {
+  const RuleCatchupResult(this.ruleId, {this.created = 0, this.skipped});
+  final String ruleId;
+
+  /// Occurrences newly generated (excludes ones already present).
+  final int created;
+
+  /// Set when the rule generated nothing; null when [created] > 0.
+  final SkipReason? skipped;
+}
+
+/// Summary of a whole catch-up run.
+class CatchupReport {
+  const CatchupReport(this.results);
+  final List<RuleCatchupResult> results;
+
+  static const empty = CatchupReport([]);
+
+  int get created => results.fold(0, (s, r) => s + r.created);
+  List<String> get blockedRuleIds => [
+        for (final r in results)
+          if (r.skipped == SkipReason.blockedAccount) r.ruleId,
+      ];
+
+  @override
+  String toString() =>
+      'CatchupReport(created=$created, rules=${results.length})';
+}
+
+/// Generates every occurrence a recurring rule owes between its last generation
+/// and today, in order, idempotently and atomically.
+///
+/// **Single-device path.** This runs client-side on app open in place of the
+/// `generateRecurring` Cloud Function (which needs the Blaze plan; the project
+/// stays on Spark). Because each occurrence has a deterministic id
+/// (`t_<ruleId>_<yyyy-MM-dd>`, see [occurrenceTransactionId]) shared with the
+/// Cloud Function, it is safe if the function is ever deployed too — whichever
+/// runs first wins and the other's existence check skips the duplicate. It is
+/// NOT safe against two devices generating concurrently for the same instant,
+/// but for a single user on one device the id keeps it correct.
+class RecurringCatchupService {
+  const RecurringCatchupService(this.gateway);
+  final RecurringCatchupGateway gateway;
+
+  /// Runs catch-up for [rules] up to [today] (a Kolkata calendar date; see
+  /// [recurrenceToday]). [liveSubAccountIds] is the set of existing,
+  /// non-archived sub-account ids — a rule whose source/destination is not in it
+  /// is treated as blocked and skipped.
+  Future<CatchupReport> run({
+    required List<RecurringRule> rules,
+    required Set<String> liveSubAccountIds,
+    required DateTime today,
+  }) async {
+    final results = <RuleCatchupResult>[];
+    for (final rule in rules) {
+      results.add(await _runRule(rule, liveSubAccountIds, today));
+    }
+    return CatchupReport(results);
+  }
+
+  Future<RuleCatchupResult> _runRule(
+    RecurringRule rule,
+    Set<String> liveSubAccountIds,
+    DateTime today,
+  ) async {
+    // Skip rules that must not auto-generate.
+    if (rule.state != RecurringState.enabled) {
+      return RuleCatchupResult(rule.id, skipped: SkipReason.notEnabled);
+    }
+    if (rule.mode != RecurringMode.automatic) {
+      return RuleCatchupResult(rule.id, skipped: SkipReason.reviewRequired);
+    }
+    if (!_accountsLive(rule, liveSubAccountIds)) {
+      return RuleCatchupResult(rule.id, skipped: SkipReason.blockedAccount);
+    }
+
+    final due = plannedOccurrences(rule, today);
+    if (due.isEmpty) {
+      return RuleCatchupResult(rule.id, skipped: SkipReason.nothingDue);
+    }
+
+    try {
+      var created = 0;
+      DateTime? lastGenerated;
+      for (final date in due) {
+        final id = occurrenceTransactionId(rule.id, date);
+        lastGenerated = date; // watermark advances even over already-present ids
+        if (await gateway.transactionExists(id)) continue; // idempotent
+        await gateway.createTransaction(_transactionFor(rule, id, date));
+        created++;
+      }
+      // Advance the rule watermark to the last date we accounted for, so the
+      // next launch resumes strictly after it.
+      if (lastGenerated != null) {
+        await gateway.markRuleGenerated(
+          rule.id,
+          lastGeneratedAt: lastGenerated,
+          nextOccurrence:
+              nextOccurrence(lastGenerated, rule.interval, rule.anchorDay),
+        );
+      }
+      return RuleCatchupResult(rule.id, created: created);
+    } catch (_) {
+      // One misconfigured rule must not abort the whole run.
+      return RuleCatchupResult(rule.id, skipped: SkipReason.error);
+    }
+  }
+
+  /// A rule is runnable only if the sub-accounts it moves money through still
+  /// exist and are not archived. Expense needs a source; income/refund need a
+  /// destination; transfer needs both.
+  bool _accountsLive(RecurringRule rule, Set<String> live) {
+    bool ok(AccountRef? ref) =>
+        ref != null && live.contains(ref.subAccountId);
+    switch (rule.kind) {
+      case TransactionKind.expense:
+        return ok(rule.source);
+      case TransactionKind.income:
+      case TransactionKind.refund:
+        return ok(rule.destination);
+      case TransactionKind.transfer:
+        return ok(rule.source) && ok(rule.destination);
+      case TransactionKind.adjustment:
+        return ok(rule.destination);
+    }
+  }
+
+  LedgerTransaction _transactionFor(
+    RecurringRule rule,
+    String id,
+    DateTime date,
+  ) =>
+      LedgerTransaction(
+        id: id,
+        kind: rule.kind,
+        title: rule.title,
+        amountMinor: rule.amountMinor,
+        currency: rule.currency,
+        date: date,
+        source: rule.source,
+        destination: rule.destination,
+        tagId: rule.tagId,
+        recurringRuleId: rule.id,
+        creationSource: CreationSource.recurring,
+      );
+}
+
+/// A recurring occurrence that is due but, because its rule is
+/// `reviewBeforeAdding`, must be manually approved before a transaction is
+/// created. Surfaced in the Recurring screen's review queue.
+class ReviewOccurrence {
+  const ReviewOccurrence(this.rule, this.date);
+  final RecurringRule rule;
+  final DateTime date;
+
+  /// The deterministic id the approved transaction will get (idempotent).
+  String get transactionId => occurrenceTransactionId(rule.id, date);
+}
+
+/// The oldest pending occurrence awaiting review for each enabled
+/// `reviewBeforeAdding` rule, oldest date first. An occurrence whose generated
+/// transaction id is already in [existingTxnIds] is treated as handled and
+/// skipped. Only one occurrence per rule is surfaced at a time (approving or
+/// dismissing it advances the rule so the next one appears).
+List<ReviewOccurrence> reviewQueue(
+  List<RecurringRule> rules,
+  Set<String> existingTxnIds,
+  DateTime today,
+) {
+  final out = <ReviewOccurrence>[];
+  for (final rule in rules) {
+    if (rule.mode != RecurringMode.reviewBeforeAdding) continue;
+    if (rule.state != RecurringState.enabled) continue;
+    for (final date in plannedOccurrences(rule, today)) {
+      if (existingTxnIds.contains(occurrenceTransactionId(rule.id, date))) {
+        continue;
+      }
+      out.add(ReviewOccurrence(rule, date));
+      break; // oldest pending only
+    }
+  }
+  out.sort((a, b) => a.date.compareTo(b.date));
+  return out;
+}
+
+/// The occurrence dates a rule owes in `(…, today]`, in order — the client
+/// planner. Seed: if the rule has generated before, continue after
+/// `lastGeneratedAt`; otherwise its first due date is the stored
+/// `nextOccurrence`. Respects `endDate` and the runaway cap.
+///
+/// Kept as a free function so it can be unit-tested independently of the
+/// gateway.
+List<DateTime> plannedOccurrences(RecurringRule rule, DateTime today) {
+  final end = dateOnly(today);
+  final endDate = rule.endDate == null ? null : dateOnly(rule.endDate!);
+  var cursor = rule.lastGeneratedAt != null
+      ? nextOccurrence(rule.lastGeneratedAt!, rule.interval, rule.anchorDay)
+      : dateOnly(rule.nextOccurrence);
+
+  final out = <DateTime>[];
+  var guard = 0;
+  while (!cursor.isAfter(end) && guard < kMaxCatchupOccurrences) {
+    if (endDate != null && cursor.isAfter(endDate)) break;
+    out.add(cursor);
+    cursor = nextOccurrence(cursor, rule.interval, rule.anchorDay);
+    guard++;
+  }
+  return out;
+}

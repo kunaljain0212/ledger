@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "982264761107",
+    "project_id": "ledger-app-5541fc",
+    "storage_bucket": "ledger-app-5541fc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:982264761107:android:2394be629ffee9c31428e6",
+        "android_client_info": {
+          "package_name": "com.kunal.ledger"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCHVovsI1Aro8_WPFloMGIj5WocyYx0DPo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

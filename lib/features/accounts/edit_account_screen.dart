@@ -1,0 +1,393 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_typography.dart';
+import '../../data/firestore/firebase_providers.dart';
+import '../../data/providers.dart';
+import '../../domain/enums.dart';
+import '../../domain/models/account.dart';
+import '../../widgets/sheets.dart';
+
+/// Edit an account and manage its sub-accounts. All actions persist through
+/// [AccountWriter]. The account total is always derived from sub-accounts, so it
+/// is never edited here — balances change only via reconcile/transactions.
+class EditAccountScreen extends ConsumerStatefulWidget {
+  const EditAccountScreen({super.key, required this.accountId});
+  final String accountId;
+
+  @override
+  ConsumerState<EditAccountScreen> createState() => _EditAccountScreenState();
+}
+
+class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
+  final _name = TextEditingController();
+  final _institution = TextEditingController();
+  AccountType _type = AccountType.bank;
+  bool _includeInNetWorth = true;
+  bool _loaded = false;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _institution.dispose();
+    super.dispose();
+  }
+
+  void _hydrate(Account a) {
+    if (_loaded) return;
+    _loaded = true;
+    _name.text = a.name;
+    _institution.text = a.institution ?? '';
+    _type = a.type;
+    _includeInNetWorth = a.includeInNetWorth;
+  }
+
+  Future<void> _save() async {
+    final writer = ref.read(accountWriterProvider);
+    if (writer == null || _name.text.trim().isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      await writer.update(widget.accountId, {
+        'name': _name.text.trim(),
+        'institution': _institution.text.trim().isEmpty ? null : _institution.text.trim(),
+        'type': _type.name,
+        'includeInNetWorth': _includeInNetWorth,
+      });
+      if (mounted) {
+        _snack('Account updated');
+        _close();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saving = false);
+        _snack("Couldn't save — nothing changed.");
+      }
+    }
+  }
+
+  Future<void> _pickType() async {
+    final picked = await showPickerSheet(context,
+        title: 'Account type',
+        searchHint: 'Type',
+        items: [for (final t in AccountType.values) PickerItem(id: t.name, label: t.label)],
+        selectedId: _type.name);
+    if (picked != null) setState(() => _type = AccountType.values.byName(picked));
+  }
+
+  Future<void> _addSub() async {
+    final result = await _subDialog(title: 'Add sub-account');
+    if (result == null) return;
+    final writer = ref.read(accountWriterProvider);
+    await writer?.addSubAccount(widget.accountId,
+        name: result.$1, openingBalanceMinor: Money.fromMajor(result.$2).minorUnits);
+  }
+
+  Future<void> _renameSub(SubAccount sub) async {
+    final name = await _textDialog(title: 'Rename sub-account', initial: sub.name, hint: 'Name');
+    if (name == null || name.trim().isEmpty) return;
+    await ref
+        .read(accountWriterProvider)
+        ?.updateSubAccount(widget.accountId, sub.id, {'name': name.trim()});
+  }
+
+  Future<void> _archiveSub(SubAccount sub) async {
+    final ok = await showLedgerConfirm(context,
+        title: 'Archive ${sub.name}?',
+        body: 'It will be hidden from active lists. History is kept.',
+        confirmLabel: 'Archive',
+        destructive: false);
+    if (ok) {
+      await ref.read(accountWriterProvider)?.archiveSubAccount(widget.accountId, sub.id);
+    }
+  }
+
+  Future<void> _archiveAccount(Account a) async {
+    final ok = await showLedgerConfirm(context,
+        title: 'Archive ${a.name}?',
+        body: 'The account is hidden from active lists but its history and '
+            'balances are preserved. You can restore it later.',
+        confirmLabel: 'Archive',
+        destructive: false);
+    if (!ok || !mounted) return;
+    await ref.read(accountWriterProvider)?.archive(widget.accountId);
+    if (mounted) _close();
+  }
+
+  Future<void> _deleteAccount(Account a) async {
+    final ok = await showLedgerConfirm(context,
+        title: 'Delete ${a.name}?',
+        body: 'This permanently removes the account and all its sub-accounts. '
+            'Existing transactions keep their labels. This cannot be undone.',
+        confirmLabel: 'Delete');
+    if (!ok || !mounted) return;
+    await ref.read(accountWriterProvider)?.delete(widget.accountId);
+    if (mounted) _close();
+  }
+
+  void _close() {
+    if (GoRouter.of(context).canPop()) {
+      context.pop();
+    } else {
+      context.go('/');
+    }
+  }
+
+  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg, style: AppType.sans(13, color: AppColors.textOnInk)),
+        backgroundColor: AppColors.inkCard,
+        behavior: SnackBarBehavior.floating,
+      ));
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = ref.watch(ledgerRepositoryProvider);
+    final account = repo.accountById(widget.accountId);
+    if (account == null) {
+      return const Scaffold(
+        backgroundColor: AppColors.canvas,
+        body: SafeArea(child: Column(children: [BackHeader(label: 'Accounts')])),
+      );
+    }
+    _hydrate(account);
+    final subs = repo.subsOf(account.id);
+    final canSave = _name.text.trim().isNotEmpty && !_saving;
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Insets.xl, 6, Insets.xl, 12),
+            child: Row(children: [
+              GestureDetector(
+                onTap: _close,
+                child: Text('Cancel',
+                    style: AppType.sans(14, weight: FontWeight.w500, color: AppColors.textSecondary)),
+              ),
+              Expanded(
+                  child: Text('Edit account',
+                      textAlign: TextAlign.center, style: AppType.sans(15, weight: FontWeight.w600))),
+              GestureDetector(
+                onTap: canSave ? _save : null,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                      color: canSave ? AppColors.green : AppColors.fillStrong,
+                      borderRadius: BorderRadius.circular(10)),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 15, height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFEAF3EC)))
+                      : Text('Save',
+                          style: AppType.sans(13,
+                              weight: FontWeight.w600,
+                              color: canSave ? AppColors.textOnInk : AppColors.textQuaternary)),
+                ),
+              ),
+            ]),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(Insets.xl, 6, Insets.xl, 40),
+              children: [
+                _card([
+                  _fieldRow('Name', child: TextField(
+                    controller: _name,
+                    onChanged: (_) => setState(() {}),
+                    style: AppType.sans(13.5, weight: FontWeight.w500),
+                    cursorColor: AppColors.green,
+                    decoration: _dec('Account name'),
+                  )),
+                  _divider(),
+                  _fieldRow('Institution', child: TextField(
+                    controller: _institution,
+                    style: AppType.sans(13.5, weight: FontWeight.w500),
+                    cursorColor: AppColors.green,
+                    decoration: _dec('Optional'),
+                  )),
+                  _divider(),
+                  _navRow('Type', _type.label, _pickType),
+                  _divider(),
+                  _switchRow('Include in net worth', _includeInNetWorth,
+                      (v) => setState(() => _includeInNetWorth = v)),
+                ]),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Text('SUB-ACCOUNTS', style: AppType.overline),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: _addSub,
+                    child: Text('+ Add', style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.green)),
+                  ),
+                ]),
+                const SizedBox(height: 9),
+                _card([
+                  for (final (i, s) in subs.indexed) ...[
+                    if (i > 0) _divider(),
+                    _subRow(s),
+                  ],
+                  if (subs.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Text('No sub-accounts yet.',
+                          style: AppType.sans(12.5, color: AppColors.textTertiary)),
+                    ),
+                ]),
+                const SizedBox(height: 26),
+                _dangerButton('Archive account', AppColors.amberText, () => _archiveAccount(account)),
+                const SizedBox(height: 9),
+                _dangerButton('Delete account', AppColors.terracotta, () => _deleteAccount(account)),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _subRow(SubAccount s) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(s.name, style: AppType.rowTitle),
+              const SizedBox(height: 2),
+              Text(MoneyFormatter.magnitude(s.balance),
+                  style: AppType.sans(11.5, color: AppColors.textTertiary, numeric: true)),
+            ]),
+          ),
+          GestureDetector(
+            onTap: () => _renameSub(s),
+            child: const Icon(Icons.edit_outlined, size: 18, color: AppColors.neutralFg),
+          ),
+          const SizedBox(width: 16),
+          GestureDetector(
+            onTap: () => _archiveSub(s),
+            child: const Icon(Icons.archive_outlined, size: 18, color: AppColors.textTertiary),
+          ),
+        ]),
+      );
+
+  Widget _card(List<Widget> children) => Container(
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(Radii.card),
+          border: Border.all(color: AppColors.hairline),
+        ),
+        child: Column(children: children),
+      );
+
+  Widget _divider() => const Divider(height: 1, thickness: 1, color: AppColors.hairline);
+
+  InputDecoration _dec(String hint) => InputDecoration(
+        isDense: true,
+        border: InputBorder.none,
+        hintText: hint,
+        hintStyle: AppType.sans(13.5, color: AppColors.textQuaternary),
+      );
+
+  Widget _fieldRow(String label, {required Widget child}) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(children: [
+          SizedBox(width: 92, child: Text(label, style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
+          Expanded(child: child),
+        ]),
+      );
+
+  Widget _navRow(String label, String value, VoidCallback onTap) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(children: [
+            SizedBox(width: 92, child: Text(label, style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
+            Expanded(child: Text(value, style: AppType.sans(13.5, weight: FontWeight.w500))),
+            const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),
+          ]),
+        ),
+      );
+
+  Widget _switchRow(String label, bool value, ValueChanged<bool> onChanged) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Row(children: [
+          Expanded(child: Text(label, style: AppType.sans(13.5, weight: FontWeight.w500))),
+          Switch.adaptive(value: value, activeTrackColor: AppColors.green, onChanged: onChanged),
+        ]),
+      );
+
+  Widget _dangerButton(String label, Color fg, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 46,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(Radii.button),
+            border: Border.all(color: AppColors.hairlineStrong),
+          ),
+          child: Text(label, style: AppType.sans(13.5, weight: FontWeight.w600, color: fg)),
+        ),
+      );
+
+  Future<String?> _textDialog({required String title, String initial = '', required String hint}) {
+    final ctrl = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.canvas,
+        title: Text(title, style: AppType.sans(16, weight: FontWeight.w600)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          cursorColor: AppColors.green,
+          decoration: _dec(hint),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Save')),
+        ],
+      ),
+    );
+  }
+
+  Future<(String, int)?> _subDialog({required String title}) {
+    final nameCtrl = TextEditingController();
+    final balCtrl = TextEditingController();
+    return showDialog<(String, int)>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.canvas,
+        title: Text(title, style: AppType.sans(16, weight: FontWeight.w600)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: nameCtrl, autofocus: true, cursorColor: AppColors.green, decoration: _dec('Name')),
+          const SizedBox(height: 8),
+          TextField(
+            controller: balCtrl,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            cursorColor: AppColors.green,
+            decoration: _dec('Opening balance (₹)'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              if (nameCtrl.text.trim().isEmpty) return;
+              Navigator.pop(ctx, (nameCtrl.text.trim(), int.tryParse(balCtrl.text.trim()) ?? 0));
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+  }
+}

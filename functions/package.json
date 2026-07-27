@@ -1,0 +1,25 @@
+{
+  "name": "ledger-functions",
+  "description": "Cloud Functions for Ledger — statement & recurring generation, summary repair, data deletion",
+  "engines": { "node": "20" },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions",
+    "test": "jest"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0",
+    "firebase-functions": "^6.1.0",
+    "luxon": "^3.5.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/luxon": "^3.4.2",
+    "jest": "^29.7.0",
+    "@types/jest": "^29.5.12",
+    "ts-jest": "^29.2.5"
+  },
+  "private": true
+}

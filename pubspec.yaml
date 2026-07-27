@@ -1,0 +1,43 @@
+name: ledger
+description: "Ledger — manual money tracker"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State management
+  flutter_riverpod: ^2.6.1
+
+  # Routing
+  go_router: ^14.6.2
+
+  # Design system
+  google_fonts: ^6.2.1
+
+  # Formatting (Indian digit grouping, dates)
+  intl: ^0.20.2
+
+  # Firebase (cloud identity, data, storage). firebase_options.dart is generated
+  # by `flutterfire configure` — see docs/FIREBASE_SETUP.md.
+  firebase_core: ^3.8.0
+  firebase_auth: ^5.3.4
+  cloud_firestore: ^5.6.0
+
+  # Local app protection (separate security layer from Firebase identity)
+  local_auth: ^2.3.0
+  flutter_secure_storage: ^9.2.2
+  cryptography: ^2.7.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

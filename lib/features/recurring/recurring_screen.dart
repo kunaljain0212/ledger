@@ -1,0 +1,500 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_typography.dart';
+import '../../data/firestore/firebase_providers.dart';
+import '../../data/ledger_repository.dart';
+import '../../data/providers.dart';
+import '../../data/recurring_catchup.dart';
+import '../../domain/enums.dart';
+import '../../domain/models/ledger_transaction.dart';
+import '../../domain/models/recurring_rule.dart';
+import '../../domain/recurrence.dart';
+import '../../widgets/common.dart';
+import '../../widgets/sheets.dart';
+
+/// Recurring — templates that write real entries, with failure modes surfaced.
+/// Reads the user's live `recurringRules` from Firestore; pause/resume/skip/end
+/// actions persist via [RecurringWriter].
+class RecurringScreen extends ConsumerWidget {
+  const RecurringScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repo = ref.watch(ledgerRepositoryProvider);
+    final rules = repo.recurringRules;
+    final active = rules.where((r) => r.state != RecurringState.paused && r.state != RecurringState.ended).toList()
+      ..sort((a, b) => a.nextOccurrence.compareTo(b.nextOccurrence));
+    final paused = rules.where((r) => r.state == RecurringState.paused).toList();
+    final attention = rules.where((r) => r.state == RecurringState.attention).toList();
+    final queue = reviewQueue(
+      rules,
+      {for (final t in repo.transactions) t.id},
+      recurrenceToday(),
+    );
+
+    final monthTotal = active
+        .where((r) => r.kind != TransactionKind.transfer)
+        .fold<int>(0, (s, r) => s + r.amountMinor);
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 116),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text('Recurring', style: AppType.screenTitle)),
+                  GestureDetector(
+                    onTap: () => context.push('/recurring/edit'),
+                    child: Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                          color: AppColors.inkCard, borderRadius: BorderRadius.circular(Radii.badge)),
+                      child: Text('+ New',
+                          style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.textOnInk)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 5),
+                Text(
+                    '${MoneyFormatter.magnitude(Money(monthTotal))} scheduled across ${active.length} active schedule${active.length == 1 ? '' : 's'}.',
+                    style: AppType.sans(12, height: 1.5, color: AppColors.textTertiary)),
+              ]),
+            ),
+            if (attention.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: _AttentionBanner(rules: attention),
+              ),
+            ],
+            if (queue.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('AWAITING REVIEW · ${queue.length}', style: AppType.overline),
+                  const SizedBox(height: 9),
+                  for (final item in queue) ...[
+                    _ReviewCard(item: item, repo: repo, ref: ref),
+                    const SizedBox(height: 9),
+                  ],
+                ]),
+              ),
+            ],
+            const SizedBox(height: 20),
+            if (active.isEmpty && paused.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: _Empty(),
+              )
+            else ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('UPCOMING', style: AppType.overline),
+                  const SizedBox(height: 9),
+                  for (final r in active) ...[
+                    _RuleCard(rule: r, repo: repo, ref: ref),
+                    const SizedBox(height: 9),
+                  ],
+                ]),
+              ),
+              if (paused.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('PAUSED · ${paused.length}', style: AppType.overline),
+                    const SizedBox(height: 9),
+                    for (final r in paused) _PausedRow(rule: r, ref: ref),
+                  ]),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RuleCard extends StatelessWidget {
+  const _RuleCard({required this.rule, required this.repo, required this.ref});
+  final RecurringRule rule;
+  final dynamic repo;
+  final WidgetRef ref;
+
+  ({Color bg, Color fg, String glyph}) get _tone => switch (rule.kind) {
+        TransactionKind.transfer =>
+          (bg: const Color(0xFFE4EAF6), fg: const Color(0xFF2A4A7C), glyph: '⇄'),
+        _ => rule.reviewState == RecurrenceReviewState.blocked
+            ? (bg: AppColors.terracottaTintBg, fg: AppColors.terracotta, glyph: '!')
+            : (bg: AppColors.terracottaTintBg, fg: AppColors.terracotta, glyph: '−'),
+      };
+
+  ({Color bg, Color fg, String label}) get _chip => switch (rule.reviewState) {
+        RecurrenceReviewState.auto => (bg: AppColors.greenTintBg, fg: AppColors.green, label: 'Auto'),
+        RecurrenceReviewState.review => (bg: AppColors.amberTintBg, fg: AppColors.amber, label: 'Review'),
+        RecurrenceReviewState.blocked => (bg: AppColors.terracottaTintBg, fg: AppColors.terracotta, label: 'Blocked'),
+      };
+
+  Future<void> _act(BuildContext context, String action) async {
+    final writer = ref.read(recurringWriterProvider);
+    switch (action) {
+      case 'Pause':
+        await writer?.setState(rule.id, RecurringState.paused);
+      case 'Skip next':
+        await writer?.skipNext(rule);
+      case 'Edit':
+        context.push('/recurring/edit', extra: rule);
+      case 'Pick new source':
+        await _pickNewSource(context, writer);
+      case 'End schedule':
+        final ok = await showLedgerConfirm(context,
+            title: 'End this schedule?',
+            body: 'No more entries will be generated. Past entries are kept.',
+            confirmLabel: 'End');
+        if (ok) await writer?.setState(rule.id, RecurringState.ended);
+      default:
+        break;
+    }
+  }
+
+  /// Reassign a blocked rule to a live sub-account and resume it.
+  Future<void> _pickNewSource(BuildContext context, dynamic writer) async {
+    final r = repo as LedgerRepository;
+    final items = [
+      for (final a in r.accounts)
+        for (final s in r.subsOf(a.id))
+          PickerItem(
+              id: s.id,
+              label: '${a.name} · ${s.name}',
+              meta: a.type.label,
+              glyph: a.initial,
+              tone: a.colorTone),
+    ];
+    final picked = await showPickerSheet(context,
+        title: 'Choose a new source', searchHint: 'Search accounts', items: items);
+    if (picked == null) return;
+    final sub = r.subById(picked);
+    if (sub == null) return;
+    final label = '${r.accountById(sub.accountId)?.name ?? ''} · ${sub.name}';
+    final ref = AccountRef(accountId: sub.accountId, subAccountId: sub.id, label: label);
+    await writer?.reassignSource(rule, ref, '$label → ${rule.kind.label.toLowerCase()}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = _tone;
+    final chip = _chip;
+    final blocked = rule.reviewState == RecurrenceReviewState.blocked;
+    final actions = blocked
+        ? ['Pick new source', 'End schedule']
+        : ['Skip next', 'Pause', 'Edit'];
+
+    return SurfaceCard(
+      color: AppColors.surface,
+      padding: const EdgeInsets.all(13),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          GlyphBadge(glyph: t.glyph, tone: [t.bg.toARGB32(), t.fg.toARGB32()], size: 32, fontSize: 14),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Flexible(child: Text(rule.title, style: AppType.sans(13.5, weight: FontWeight.w600))),
+                const SizedBox(width: 6),
+                StatusChip(chip.label, bg: chip.bg, fg: chip.fg),
+              ]),
+              const SizedBox(height: 3),
+              Text(_meta(), style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary)),
+              if (rule.routeLabel.isNotEmpty)
+                Text(rule.routeLabel, style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary)),
+            ]),
+          ),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(MoneyFormatter.magnitude(rule.amount),
+                style: AppType.sans(14, weight: FontWeight.w600, numeric: true)),
+            const SizedBox(height: 2),
+            Text(blocked ? 'Blocked' : _next(),
+                style: AppType.sans(10.5, color: AppColors.textTertiary)),
+          ]),
+        ]),
+        if (rule.note != null && rule.note!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(color: AppColors.amberTintBg, borderRadius: BorderRadius.circular(9)),
+            child: Text(rule.note!, style: AppType.sans(11, height: 1.5, color: AppColors.amberText)),
+          ),
+        ],
+        const SizedBox(height: 11),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final a in actions)
+              GestureDetector(
+                onTap: () => _act(context, a),
+                child: Container(
+                  height: 30,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(9)),
+                  child: Text(a, style: AppType.sans(11.5, weight: FontWeight.w500, color: AppColors.neutralFg)),
+                ),
+              ),
+          ],
+        ),
+      ]),
+    );
+  }
+
+  String _meta() {
+    final mode = rule.mode == RecurringMode.automatic ? 'automatic' : 'review before adding';
+    final schedule = switch (rule.interval) {
+      RecurringInterval.daily => 'Daily',
+      RecurringInterval.weekly => 'Weekly',
+      RecurringInterval.yearly => 'Yearly on the ${_ord(rule.anchorDay)}',
+      _ => 'Monthly on the ${_ord(rule.anchorDay)}',
+    };
+    return '$schedule · $mode';
+  }
+
+  String _ord(int d) {
+    if (d >= 11 && d <= 13) return '${d}th';
+    return switch (d % 10) { 1 => '${d}st', 2 => '${d}nd', 3 => '${d}rd', _ => '${d}th' };
+  }
+
+  String _next() {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final d = rule.nextOccurrence;
+    return '${d.day} ${m[d.month - 1]}';
+  }
+}
+
+class _PausedRow extends StatelessWidget {
+  const _PausedRow({required this.rule, required this.ref});
+  final RecurringRule rule;
+  final WidgetRef ref;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: .72,
+      child: SurfaceCard(
+        radius: 15,
+        padding: const EdgeInsets.all(13),
+        child: Row(children: [
+          GlyphBadge(glyph: rule.title[0], tone: const [0xFFEDECE6, 0xFF6B6E66], size: 32, fontSize: 13),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(rule.title, style: AppType.sans(13, weight: FontWeight.w500)),
+              const SizedBox(height: 2),
+              Text(rule.note ?? 'Paused', style: AppType.sans(11, color: AppColors.textTertiary)),
+            ]),
+          ),
+          GestureDetector(
+            onTap: () => ref.read(recurringWriterProvider)?.setState(rule.id, RecurringState.enabled),
+            child: Text('Resume',
+                style: AppType.sans(12, weight: FontWeight.w600, color: AppColors.green)),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One occurrence awaiting manual approval. Approve creates the transaction
+/// (atomically, via [TransactionWriter]) and advances the rule; Dismiss just
+/// advances the rule past this occurrence without creating anything.
+class _ReviewCard extends StatelessWidget {
+  const _ReviewCard({required this.item, required this.repo, required this.ref});
+  final ReviewOccurrence item;
+  final LedgerRepository repo;
+  final WidgetRef ref;
+
+  RecurringRule get rule => item.rule;
+
+  LedgerTransaction _txn() => LedgerTransaction(
+        id: item.transactionId,
+        kind: rule.kind,
+        title: rule.title,
+        amountMinor: rule.amountMinor,
+        currency: rule.currency,
+        date: item.date,
+        source: rule.source,
+        destination: rule.destination,
+        tagId: rule.tagId,
+        recurringRuleId: rule.id,
+        creationSource: CreationSource.recurring,
+      );
+
+  Future<void> _advance() async {
+    await ref.read(recurringWriterProvider)?.markGenerated(
+          rule.id,
+          lastGeneratedAt: item.date,
+          nextOccurrence: nextOccurrence(item.date, rule.interval, rule.anchorDay),
+        );
+  }
+
+  Future<void> _approve(BuildContext context) async {
+    final writer = ref.read(transactionWriterProvider);
+    if (writer == null) {
+      _snack(context, "Not signed in — can't add yet.");
+      return;
+    }
+    try {
+      await writer.create(_txn());
+      await _advance();
+      if (context.mounted) _snack(context, 'Added ${rule.title}');
+    } catch (_) {
+      if (context.mounted) _snack(context, "Couldn't add — check the schedule's account.");
+    }
+  }
+
+  Future<void> _dismiss(BuildContext context) async {
+    await _advance();
+    if (context.mounted) _snack(context, 'Skipped ${rule.title}');
+  }
+
+  void _snack(BuildContext context, String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, style: AppType.sans(13, color: AppColors.textOnInk)),
+      backgroundColor: AppColors.inkCard,
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
+  static String _d(DateTime d) {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${m[d.month - 1]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SurfaceCard(
+      color: AppColors.amberTintBg,
+      padding: const EdgeInsets.all(13),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          GlyphBadge(
+              glyph: rule.kind.glyph,
+              tone: const [0xFFFBF3E2, 0xFF8A5A12],
+              size: 32,
+              fontSize: 14),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Flexible(child: Text(rule.title, style: AppType.sans(13.5, weight: FontWeight.w600))),
+                const SizedBox(width: 6),
+                StatusChip('Review', bg: AppColors.amberTintBg, fg: AppColors.amber),
+              ]),
+              const SizedBox(height: 3),
+              Text('Due ${_d(item.date)} · awaiting your approval',
+                  style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary)),
+              if (rule.routeLabel.isNotEmpty)
+                Text(rule.routeLabel,
+                    style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary)),
+            ]),
+          ),
+          Text(MoneyFormatter.magnitude(rule.amount),
+              style: AppType.sans(14, weight: FontWeight.w600, numeric: true)),
+        ]),
+        const SizedBox(height: 11),
+        Row(children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () => _approve(context),
+              child: Container(
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: AppColors.green, borderRadius: BorderRadius.circular(9)),
+                child: Text('Approve & add',
+                    style: AppType.sans(12.5, weight: FontWeight.w600, color: const Color(0xFFEAF3EC))),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => _dismiss(context),
+              child: Container(
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: AppColors.hairlineStrong)),
+                child: Text('Skip this one',
+                    style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.neutralFg)),
+              ),
+            ),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _AttentionBanner extends StatelessWidget {
+  const _AttentionBanner({required this.rules});
+  final List<RecurringRule> rules;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.terracottaTintBg,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: AppColors.terracotta.withValues(alpha: .22)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.error_outline, size: 17, color: AppColors.terracotta),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Attention needed · ${rules.length} schedule${rules.length == 1 ? '' : 's'}',
+                style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.terracottaText)),
+            const SizedBox(height: 4),
+            for (final r in rules)
+              Text('${r.title} — ${r.note ?? 'needs review'}',
+                  style: AppType.sans(11.5, height: 1.5, color: const Color(0xFF96574A))),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty();
+  @override
+  Widget build(BuildContext context) => SurfaceCard(
+        padding: const EdgeInsets.all(22),
+        child: Column(children: [
+          Text('No recurring schedules', style: AppType.sans(14, weight: FontWeight.w600)),
+          const SizedBox(height: 5),
+          Text('Add rent, salary, SIPs or subscriptions to see them here.',
+              textAlign: TextAlign.center,
+              style: AppType.sans(11.5, height: 1.5, color: AppColors.textTertiary)),
+        ]),
+      );
+}
