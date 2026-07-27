@@ -150,9 +150,10 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
     final repo = ref.watch(ledgerRepositoryProvider);
     final account = repo.accountById(widget.accountId);
     if (account == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: AppColors.canvas,
-        body: SafeArea(child: Column(children: [BackHeader(label: 'Accounts')])),
+        body: const SafeArea(
+            child: Column(children: [BackHeader(label: 'Accounts')])),
       );
     }
     _hydrate(account);
@@ -267,7 +268,7 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
           ),
           GestureDetector(
             onTap: () => _renameSub(s),
-            child: const Icon(Icons.edit_outlined, size: 18, color: AppColors.neutralFg),
+            child: Icon(Icons.edit_outlined, size: 18, color: AppColors.neutralFg),
           ),
           const SizedBox(width: 16),
           GestureDetector(

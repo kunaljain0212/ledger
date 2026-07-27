@@ -11,14 +11,14 @@ class SurfaceCard extends StatelessWidget {
     required this.child,
     this.padding,
     this.radius = Radii.card,
-    this.color = AppColors.surface,
+    this.color,
     this.clip = false,
   });
 
   final Widget child;
   final EdgeInsetsGeometry? padding;
   final double radius;
-  final Color color;
+  final Color? color;
   final bool clip;
 
   @override
@@ -27,7 +27,7 @@ class SurfaceCard extends StatelessWidget {
       padding: padding,
       clipBehavior: clip ? Clip.antiAlias : Clip.none,
       decoration: BoxDecoration(
-        color: color,
+        color: color ?? AppColors.surface,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: AppColors.hairline),
       ),

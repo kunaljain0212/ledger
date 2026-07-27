@@ -1,4 +1,44 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+
+/// The selectable date-format options (stored verbatim as example strings so
+/// the settings UI round-trips them directly).
+const List<String> kDateFormatOptions = [
+  '26 Jul 2026',
+  'Jul 26, 2026',
+  '2026-07-26',
+  '26/07/2026',
+];
+
+/// Formats [date] according to the persisted date-format setting [option]
+/// (one of [kDateFormatOptions]). Exported for gradual adoption across
+/// screens; the More screen preview uses it today.
+String formatLedgerDate(DateTime date, String option) {
+  final pattern = switch (option) {
+    'Jul 26, 2026' => 'MMM d, y',
+    '2026-07-26' => 'y-MM-dd',
+    '26/07/2026' => 'dd/MM/y',
+    _ => 'd MMM y', // default: '26 Jul 2026'
+  };
+  return DateFormat(pattern).format(date);
+}
+
+/// The selectable "Lock after" options.
+const List<String> kLockAfterOptions = [
+  'Immediately',
+  'After 1 minute',
+  'After 5 minutes',
+  'After 15 minutes',
+];
+
+/// How long the app may stay in the background before it re-locks, for the
+/// persisted "Lock after" setting [option]. Unknown values lock immediately.
+Duration lockAfterDuration(String option) => switch (option) {
+      'After 1 minute' => const Duration(minutes: 1),
+      'After 5 minutes' => const Duration(minutes: 5),
+      'After 15 minutes' => const Duration(minutes: 15),
+      _ => Duration.zero,
+    };
 
 /// User-facing app preferences, persisted to `users/{uid}.settings` (the same
 /// document that holds `hiddenBalances`). Values are stored as their display

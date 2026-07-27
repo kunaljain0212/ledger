@@ -485,12 +485,12 @@ class _ThisMonth extends StatelessWidget {
     );
   }
 
-  Widget _kv(String k, String v, {Color color = AppColors.textPrimary}) => RichText(
+  Widget _kv(String k, String v, {Color? color}) => RichText(
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         text: TextSpan(style: AppType.sans(11.5, color: AppColors.textSecondary), children: [
           TextSpan(text: k),
-          TextSpan(text: v, style: AppType.sans(11.5, weight: FontWeight.w600, color: color, numeric: true)),
+          TextSpan(text: v, style: AppType.sans(11.5, weight: FontWeight.w600, color: color ?? AppColors.textPrimary, numeric: true)),
         ]),
       );
 }

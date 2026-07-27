@@ -148,7 +148,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     style: AppType.serif(34, color: AppColors.textPrimary, height: 1.15)),
                 const SizedBox(height: 10),
                 Text(
-                  'Ledger keeps balances that you enter and can correct any time — they are not pulled from a bank. Everything syncs securely to your private Ledger cloud account.',
+                  'Ledger keeps balances that you enter and can correct any time — they are not pulled from a bank. For now your data lives under a private identity on this device — until sign-in linking ships, it can\'t be recovered if the device is lost.',
                   style: AppType.sans(13.5, height: 1.6, color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 24),

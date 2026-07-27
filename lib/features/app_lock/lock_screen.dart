@@ -25,34 +25,57 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   String _entered = '';
   String? _error;
   bool _busy = false;
+  bool _pinSet = false;
+  bool _bioEnabled = false;
+  String _bioLabel = 'Biometrics';
   static const _pinLength = 6;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _attemptBiometric());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _init());
+  }
+
+  Future<void> _init() async {
+    final pinSvc = ref.read(pinServiceProvider);
+    final bio = ref.read(biometricServiceProvider);
+    final pinSet = await pinSvc.isPinSet();
+    final bioEnabled = await ref.read(appLockPrefsProvider).biometricsEnabled() &&
+        await bio.isAvailable() &&
+        await bio.hasEnrolled();
+    final bioLabel = bioEnabled ? await bio.label() : 'Biometrics';
+    if (!mounted) return;
+    setState(() {
+      _pinSet = pinSet;
+      _bioEnabled = bioEnabled;
+      _bioLabel = bioLabel;
+    });
+    if (!pinSet && !bioEnabled) {
+      // No app lock configured — admit. Enable it in More → App lock.
+      ref.read(lockControllerProvider.notifier).unlock();
+      widget.onUnlock();
+      return;
+    }
+    if (bioEnabled) {
+      await _attemptBiometric();
+    } else {
+      setState(() => _showPad = true);
+    }
   }
 
   Future<void> _attemptBiometric() async {
-    if (_busy) return;
+    if (_busy || !_bioEnabled) return;
     setState(() => _busy = true);
-    final controller = ref.read(lockControllerProvider.notifier);
-    final pinSet = await ref.read(pinServiceProvider).isPinSet();
-    // First-run convenience: with no PIN yet, biometric availability still
-    // gates entry, but a failure/absence falls through to the pad which, when
-    // no PIN exists, admits the user so they can set one in Settings.
-    final ok = await controller.tryBiometric();
+    final ok = await ref.read(lockControllerProvider.notifier).tryBiometric();
     if (!mounted) return;
     if (ok) {
       widget.onUnlock();
     } else {
       setState(() {
         _busy = false;
-        _showPad = pinSet;
-        if (!pinSet) {
-          // No PIN configured yet — allow entry (biometric declined/absent).
-          widget.onUnlock();
-        }
+        // With a PIN configured, fall back to the pad; with biometric-only
+        // lock the user retries (the OS prompt offers the device passcode).
+        _showPad = _pinSet;
       });
     }
   }
@@ -118,7 +141,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
                 child: Text(
                   _showPad
                       ? 'Enter your passcode to view balances.'
-                      : 'Unlock with Face ID to view balances. Your accounts sync securely to your Ledger cloud identity.',
+                      : 'Unlock with $_bioLabel to view balances. Your data stays under a private identity on this device.',
                   style: AppType.sans(14,
                       height: 1.6, color: AppColors.textOnInk.withValues(alpha: .55)),
                 ),
@@ -126,12 +149,13 @@ class _LockScreenState extends ConsumerState<LockScreen> {
               const Spacer(),
               if (_showPad) _pinArea() else _biometricArea(),
               const SizedBox(height: 14),
-              Text(
-                'Face ID is performed by iOS. Ledger never receives or stores biometric data.',
-                textAlign: TextAlign.center,
-                style: AppType.sans(11.5,
-                    height: 1.5, color: AppColors.textOnInk.withValues(alpha: .35)),
-              ),
+              if (_bioEnabled)
+                Text(
+                  '$_bioLabel is performed by your device. Ledger never receives or stores biometric data.',
+                  textAlign: TextAlign.center,
+                  style: AppType.sans(11.5,
+                      height: 1.5, color: AppColors.textOnInk.withValues(alpha: .35)),
+                ),
             ],
           ),
         ),
@@ -141,15 +165,24 @@ class _LockScreenState extends ConsumerState<LockScreen> {
 
   Widget _biometricArea() {
     return Column(children: [
-      _PrimaryButton(
-        label: _busy ? 'Authenticating…' : 'Unlock with Face ID',
-        icon: Icons.face_retouching_natural,
-        onTap: _busy ? null : _attemptBiometric,
-      ),
-      const SizedBox(height: 14),
-      _OutlineButton(label: 'Use passcode instead', onTap: () => setState(() => _showPad = true)),
+      if (_bioEnabled)
+        _PrimaryButton(
+          label: _busy ? 'Authenticating…' : 'Unlock with $_bioLabel',
+          icon: _bioIcon,
+          onTap: _busy ? null : _attemptBiometric,
+        ),
+      if (_pinSet) ...[
+        const SizedBox(height: 14),
+        _OutlineButton(
+            label: 'Use passcode instead',
+            onTap: () => setState(() => _showPad = true)),
+      ],
     ]);
   }
+
+  IconData get _bioIcon => _bioLabel == 'Touch ID' || _bioLabel == 'Fingerprint'
+      ? Icons.fingerprint
+      : Icons.face_retouching_natural;
 
   Widget _pinArea() {
     return Column(children: [
@@ -182,16 +215,25 @@ class _LockScreenState extends ConsumerState<LockScreen> {
               ),
       ),
       const SizedBox(height: 8),
-      _PinPad(onDigit: _tapDigit, onBackspace: _backspace, onBiometric: _attemptBiometric),
+      _PinPad(
+          onDigit: _tapDigit,
+          onBackspace: _backspace,
+          onBiometric: _bioEnabled ? _attemptBiometric : null,
+          biometricIcon: _bioIcon),
     ]);
   }
 }
 
 class _PinPad extends StatelessWidget {
-  const _PinPad({required this.onDigit, required this.onBackspace, required this.onBiometric});
+  const _PinPad(
+      {required this.onDigit,
+      required this.onBackspace,
+      required this.onBiometric,
+      required this.biometricIcon});
   final void Function(String) onDigit;
   final VoidCallback onBackspace;
-  final VoidCallback onBiometric;
+  final VoidCallback? onBiometric;
+  final IconData biometricIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -229,7 +271,12 @@ class _PinPad extends StatelessWidget {
       ])
         Row(children: [for (final d in row) key(d)]),
       Row(children: [
-        key('', onTap: onBiometric, child: const Icon(Icons.face_retouching_natural, color: AppColors.textOnInk)),
+        if (onBiometric != null)
+          key('',
+              onTap: onBiometric,
+              child: Icon(biometricIcon, color: AppColors.textOnInk))
+        else
+          key(''),
         key('0'),
         key('', onTap: onBackspace, child: const Icon(Icons.backspace_outlined, color: AppColors.textOnInk, size: 22)),
       ]),

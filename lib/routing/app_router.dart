@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../features/accounts/account_detail_screen.dart';
 import '../features/accounts/balance_update_screen.dart';
 import '../features/accounts/edit_account_screen.dart';
+import '../features/app_lock/app_lock_settings_screen.dart';
 import '../features/app_lock/lock_screen.dart';
 import '../features/app_lock/set_pin_screen.dart';
 import '../features/credit_cards/card_detail_screen.dart';
@@ -28,17 +29,55 @@ import '../features/transactions/transaction_detail_screen.dart';
 /// screenshots (e.g. `START=/` bypasses the lock and lands on Home).
 const _startOverride = String.fromEnvironment('START', defaultValue: '/lock');
 
-GoRouter buildRouter() {
+/// Builds the app router.
+///
+/// [isLocked] and [refreshListenable] wire the lock state in: whenever the
+/// lock controller flips to locked (e.g. the app was backgrounded past the
+/// "Lock after" delay) the redirect sends the user to `/lock`, remembering
+/// where they were; unlocking restores that location. Cold start still enters
+/// at `/lock`, and a debug `START` override bypasses the lock entirely.
+GoRouter buildRouter({
+  bool Function()? isLocked,
+  Listenable? refreshListenable,
+}) {
+  final lockBypassed = _startOverride != '/lock';
+  String? resumeLocation;
   return GoRouter(
     initialLocation: _startOverride,
+    refreshListenable: refreshListenable,
+    redirect: (context, state) {
+      if (lockBypassed || isLocked == null) return null;
+      final locked = isLocked();
+      final atLock = state.matchedLocation == '/lock';
+      if (locked && !atLock) {
+        // Remember where the user was so unlock restores it.
+        resumeLocation = state.uri.toString();
+        return '/lock';
+      }
+      if (!locked && atLock) {
+        final dest = resumeLocation ?? '/';
+        resumeLocation = null;
+        return dest;
+      }
+      return null;
+    },
     routes: [
       GoRoute(
         path: '/lock',
         pageBuilder: (context, state) => NoTransitionPage(
-          child: LockScreen(onUnlock: () => context.go('/')),
+          // Navigation away from the lock is driven by the redirect above the
+          // moment the controller unlocks; the explicit go('/') is a fallback
+          // for configurations without a redirect (debug bypass).
+          child: LockScreen(onUnlock: () {
+            if (isLocked == null || lockBypassed) context.go('/');
+          }),
         ),
       ),
       GoRoute(path: '/', builder: (context, state) => const AppShell()),
+      GoRoute(
+        path: '/app-lock',
+        builder: (context, state) => const AppLockSettingsScreen(),
+      ),
 
       GoRoute(
         path: '/set-passcode',

@@ -27,6 +27,26 @@ class BiometricService {
     }
   }
 
+  /// User-facing name of the enrolled biometric ("Face ID", "Touch ID",
+  /// "Fingerprint", or the generic "Biometrics"). Callers should only show it
+  /// when [hasEnrolled] is true.
+  Future<String> label() async {
+    final apple = defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS;
+    try {
+      final types = await _auth.getAvailableBiometrics();
+      if (types.contains(BiometricType.face)) {
+        return apple ? 'Face ID' : 'Face unlock';
+      }
+      if (types.contains(BiometricType.fingerprint)) {
+        return apple ? 'Touch ID' : 'Fingerprint';
+      }
+    } catch (_) {
+      // Fall through to the generic label.
+    }
+    return 'Biometrics';
+  }
+
   /// Prompts for biometric auth. Returns true only on success. On lockout /
   /// not-enrolled / cancel it returns false so the caller can fall back to PIN.
   Future<bool> authenticate({String reason = 'Unlock Ledger to view balances'}) async {

@@ -720,9 +720,8 @@ class _Keypad extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 9, 6, 30),
       decoration: const BoxDecoration(
-        color: AppColors.fillStrong,
         border: Border(top: BorderSide(color: AppColors.hairline)),
-      ),
+      ).copyWith(color: AppColors.fillStrong),
       child: GridView.count(
         crossAxisCount: 4,
         shrinkWrap: true,

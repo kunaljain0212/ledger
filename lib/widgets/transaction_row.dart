@@ -16,15 +16,15 @@ class KindStyle {
   final Color amountColor;
 
   static KindStyle of(TransactionKind kind) => switch (kind) {
-        TransactionKind.expense => const KindStyle(
+        TransactionKind.expense => KindStyle(
             AppColors.terracottaTintBg, AppColors.terracotta, AppColors.textPrimary),
         TransactionKind.income => const KindStyle(
             AppColors.greenTintBg, AppColors.green, AppColors.green),
-        TransactionKind.transfer => const KindStyle(
+        TransactionKind.transfer => KindStyle(
             AppColors.fillStrong, AppColors.neutralFg, AppColors.neutralFg),
         TransactionKind.refund => const KindStyle(
             AppColors.greenTintBg, AppColors.green, AppColors.green),
-        TransactionKind.adjustment => const KindStyle(
+        TransactionKind.adjustment => KindStyle(
             AppColors.amberTintBg, AppColors.amber, AppColors.neutralFg),
       };
 }

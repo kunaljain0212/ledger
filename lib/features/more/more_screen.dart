@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -9,20 +11,36 @@ import '../../data/app_settings.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../widgets/common.dart';
+import '../app_lock/lock_controller.dart';
+
+/// Real app version via package_info_plus; falls back to a plain name when
+/// platform info is unavailable (e.g. widget tests).
+final packageInfoProvider = FutureProvider<PackageInfo?>((_) async {
+  try {
+    return await PackageInfo.fromPlatform();
+  } catch (_) {
+    return null;
+  }
+});
 
 /// A single settings row description.
 class _Row {
-  const _Row(this.label, {this.value = '', this.sub = '', this.onTap});
+  const _Row(this.label, {this.value = '', this.sub = '', this.onTap, this.muted = false});
   final String label;
   final String value;
   final String sub;
   final VoidCallback? onTap;
+
+  /// "Coming soon": rendered visually muted; tapping explains instead of
+  /// pretending to work.
+  final bool muted;
 }
 
-/// The "More" tab: grouped app settings. Every row is live — navigation,
-/// a toggle, or a picker that persists to the user's settings doc. Destructive
-/// and unused rows (delete-all, export/import, cloud backup) are intentionally
-/// absent: this is a personal single-user app.
+/// The "More" tab: grouped app settings. Every interactive row is live —
+/// navigation, a toggle, or a picker that persists to the user's settings doc.
+/// Unimplemented preferences are labelled "Coming soon" rather than shown as
+/// if they work. Destructive and unused rows (delete-all, export/import,
+/// cloud backup) are intentionally absent: this is a personal single-user app.
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
 
@@ -31,12 +49,25 @@ class MoreScreen extends ConsumerWidget {
     final repo = ref.watch(ledgerRepositoryProvider);
     final settings = ref.watch(appSettingsProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
+    final lockStatus = ref.watch(appLockStatusProvider).valueOrNull ?? '…';
+    final info = ref.watch(packageInfoProvider).valueOrNull;
 
     final activeRecurring =
         repo.recurringRules.where((r) => r.state == RecurringState.enabled).length;
 
     void pick(String title, List<String> options, String current, void Function(String) apply) {
       _pickSetting(context, title: title, options: options, current: current, onPick: apply);
+    }
+
+    void comingSoon(String what) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text('$what isn\'t wired up yet — coming soon.',
+              style: AppType.sans(13, color: AppColors.textOnInk)),
+          backgroundColor: AppColors.inkCard,
+          behavior: SnackBarBehavior.floating,
+        ));
     }
 
     final notifier = ref.read(appSettingsProvider.notifier);
@@ -53,23 +84,22 @@ class MoreScreen extends ConsumerWidget {
       (
         'Preferences',
         [
-          _Row('Currency',
-              value: settings.currency,
-              sub: 'Indian grouping · 1,24,500',
-              onTap: () => pick('Currency', const ['₹ INR', '\$ USD', '€ EUR', '£ GBP'],
-                  settings.currency, (v) => notifier.update(settings.copyWith(currency: v)))),
+          // INR-only by design: informational, not a picker.
+          const _Row('Currency', value: '₹ INR', sub: 'Indian grouping · 1,24,500'),
           _Row('Date format',
-              value: settings.dateFormat,
-              onTap: () => pick('Date format', const ['26 Jul 2026', 'Jul 26, 2026', '2026-07-26', '26/07/2026'],
+              value: formatLedgerDate(DateTime.now(), settings.dateFormat),
+              onTap: () => pick('Date format', kDateFormatOptions,
                   settings.dateFormat, (v) => notifier.update(settings.copyWith(dateFormat: v)))),
           _Row('Start of week',
-              value: settings.startOfWeek,
-              onTap: () => pick('Start of week', const ['Monday', 'Sunday'],
-                  settings.startOfWeek, (v) => notifier.update(settings.copyWith(startOfWeek: v)))),
+              value: 'Coming soon',
+              sub: 'Not applied anywhere yet',
+              muted: true,
+              onTap: () => comingSoon('Start of week')),
           _Row('Financial month starts',
-              value: settings.financialMonthStart,
-              onTap: () => pick('Financial month starts', const ['1st', '5th', '15th', '25th', 'Last day'],
-                  settings.financialMonthStart, (v) => notifier.update(settings.copyWith(financialMonthStart: v)))),
+              value: 'Coming soon',
+              sub: 'Not applied anywhere yet',
+              muted: true,
+              onTap: () => comingSoon('Financial month start')),
           _Row('Appearance',
               value: settings.appearance,
               onTap: () => pick('Appearance', const ['System', 'Light', 'Dark'],
@@ -83,21 +113,34 @@ class MoreScreen extends ConsumerWidget {
       (
         'Security',
         [
-          _Row('App lock', value: 'Face ID', onTap: () => context.push('/lock')),
+          _Row('App lock',
+              value: lockStatus,
+              onTap: () async {
+                await context.push('/app-lock');
+                ref.invalidate(appLockStatusProvider);
+              }),
           _Row('Lock after',
               value: settings.lockAfter,
-              onTap: () => pick('Lock after', const ['Immediately', 'After 1 minute', 'After 5 minutes', 'After 15 minutes'],
+              sub: 'Re-lock when backgrounded longer than this',
+              onTap: () => pick('Lock after', kLockAfterOptions,
                   settings.lockAfter, (v) => notifier.update(settings.copyWith(lockAfter: v)))),
-          _Row('Change passcode', onTap: () => context.push('/set-passcode')),
+          _Row('Change passcode', onTap: () async {
+            await context.push('/set-passcode');
+            ref.invalidate(appLockStatusProvider);
+            await ref.read(lockControllerProvider.notifier).refreshLockConfigured();
+          }),
         ],
       ),
-      (
-        'Developer',
-        [
-          _Row('Edge cases', onTap: () => context.push('/states')),
-        ],
-      ),
+      if (kDebugMode)
+        (
+          'Developer',
+          [
+            _Row('Edge cases', onTap: () => context.push('/states')),
+          ],
+        ),
     ];
+
+    final version = info == null ? 'Ledger' : 'Ledger ${info.version} (build ${info.buildNumber})';
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -119,9 +162,34 @@ class MoreScreen extends ConsumerWidget {
               const SizedBox(height: 16),
             ],
             Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.amberTintBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.info_outline, size: 16, color: AppColors.amber),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Your ledger is tied to this device\'s anonymous identity. '
+                        'Until sign-in linking ships, losing or resetting the device means losing this data.',
+                        style: AppType.sans(11.5, height: 1.5, color: AppColors.amberText),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
               padding: const EdgeInsets.fromLTRB(Insets.xl, 2, Insets.xl, 8),
               child: Text(
-                'Ledger 1.0 (build 118) · your data syncs securely to your Ledger cloud account.',
+                '$version · data lives under a private, device-bound identity.',
                 textAlign: TextAlign.center,
                 style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
               ),
@@ -205,7 +273,7 @@ class _Group extends StatelessWidget {
               for (var i = 0; i < rows.length; i++) ...[
                 _SettingsRow(rows[i]),
                 if (i < rows.length - 1)
-                  const Divider(height: 1, thickness: 1, color: Color(0x12171814)),
+                  const Divider(height: 1, thickness: 1, color: AppColors.hairline),
               ],
             ],
           ),
@@ -221,41 +289,46 @@ class _SettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  row.label,
+                  style: AppType.sans(13.5,
+                      weight: FontWeight.w500, color: AppColors.textPrimary),
+                ),
+                if (row.sub.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(row.sub, style: AppType.rowMeta),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (row.value.isNotEmpty)
+            Text(
+              row.value,
+              style: AppType.sans(12.5,
+                  weight: FontWeight.w500, color: AppColors.textTertiary),
+            ),
+          // Chevron only for rows that actually navigate/act.
+          if (row.onTap != null && !row.muted) ...[
+            const SizedBox(width: 7),
+            const Icon(Icons.chevron_right, size: 15, color: AppColors.textQuaternary),
+          ],
+        ],
+      ),
+    );
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: row.onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    row.label,
-                    style: AppType.sans(13.5,
-                        weight: FontWeight.w500, color: AppColors.textPrimary),
-                  ),
-                  if (row.sub.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(row.sub, style: AppType.rowMeta),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            if (row.value.isNotEmpty)
-              Text(
-                row.value,
-                style: AppType.sans(12.5,
-                    weight: FontWeight.w500, color: AppColors.textTertiary),
-              ),
-            const SizedBox(width: 7),
-            const Icon(Icons.chevron_right, size: 15, color: Color(0xFFC6C9BE)),
-          ],
-        ),
-      ),
+      child: row.muted ? Opacity(opacity: .5, child: content) : content,
     );
   }
 }

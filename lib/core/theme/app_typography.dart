@@ -20,7 +20,7 @@ abstract final class AppType {
   static TextStyle sans(
     double size, {
     FontWeight weight = FontWeight.w400,
-    Color color = AppColors.textPrimary,
+    Color? color,
     double? height,
     double? letterSpacing,
     bool numeric = false,
@@ -28,7 +28,7 @@ abstract final class AppType {
     return GoogleFonts.dmSans(
       fontSize: size,
       fontWeight: weight,
-      color: color,
+      color: color ?? AppColors.textPrimary,
       height: height,
       letterSpacing: letterSpacing,
       fontFeatures: numeric ? _num : null,
@@ -38,13 +38,13 @@ abstract final class AppType {
   /// Instrument Serif — hero numerals.
   static TextStyle serif(
     double size, {
-    Color color = AppColors.textPrimary,
+    Color? color,
     double height = 1.1,
     FontStyle style = FontStyle.normal,
   }) {
     return GoogleFonts.instrumentSerif(
       fontSize: size,
-      color: color,
+      color: color ?? AppColors.textPrimary,
       height: height,
       fontStyle: style,
       fontFeatures: _num,
