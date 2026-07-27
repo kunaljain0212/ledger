@@ -10,6 +10,7 @@ import '../../domain/models/ledger_transaction.dart';
 import '../../domain/recurrence.dart';
 import '../../features/auth/auth_service.dart';
 import '../app_settings.dart';
+import '../notification_service.dart';
 import '../providers.dart';
 import '../recurring_catchup.dart';
 import '../statement_catchup.dart';
@@ -113,10 +114,17 @@ final ledgerSyncProvider = Provider<void>((ref) {
   final settings = ref.read(appSettingsProvider.notifier);
   settings.persist = (s) =>
       refs.userDoc.set({'settings': s.toMap()}, SetOptions(merge: true));
+  final notifications = ref.read(notificationsEnabledProvider.notifier);
+  notifications.persist = (value) => refs.userDoc
+      .set({'settings': {'notificationsEnabled': value}}, SetOptions(merge: true));
   final settingsSub = refs.userDoc.snapshots().listen((snap) {
     final map = (snap.data()?['settings'] as Map?)?.cast<String, dynamic>();
     final v = map?['hiddenBalances'] as bool?;
     if (v != null && v != ref.read(hiddenBalanceProvider)) hidden.setLocal(v);
+    final n = map?['notificationsEnabled'] as bool?;
+    if (n != null && n != ref.read(notificationsEnabledProvider)) {
+      notifications.setLocal(n);
+    }
     final loaded = AppSettings.fromSettings(map);
     if (loaded != ref.read(appSettingsProvider)) settings.setLocal(loaded);
   });
@@ -136,13 +144,22 @@ final ledgerSyncProvider = Provider<void>((ref) {
     if (catchupStarted) return;
     if (!ref.read(ledgerDataProvider).loaded) return;
     catchupStarted = true;
-    runRecurringCatchup(ref).catchError((Object e) {
+    final recurringDone = runRecurringCatchup(ref).catchError((Object e) {
       if (kDebugMode) debugPrint('[Ledger] recurring catch-up error: $e');
       return CatchupReport.empty;
     });
-    runStatementCatchup(ref).catchError((Object e) {
+    final statementsDone = runStatementCatchup(ref).catchError((Object e) {
       if (kDebugMode) debugPrint('[Ledger] statement catch-up error: $e');
       return StatementCatchupReport.empty;
+    });
+    // Once catch-up has settled (newly generated docs surface synchronously
+    // via Firestore's latency-compensated local snapshots), refresh the
+    // scheduled local reminders from the resulting ledger state. Idempotent:
+    // deterministic ids + cancel-all-then-schedule (no-op while disabled).
+    Future.wait<Object?>([recurringDone, statementsDone]).whenComplete(() {
+      rescheduleLedgerNotifications(ref).catchError((Object e) {
+        if (kDebugMode) debugPrint('[Ledger] notification reschedule error: $e');
+      });
     });
   }
 

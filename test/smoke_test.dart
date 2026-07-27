@@ -177,8 +177,10 @@ void main() {
     await tester.pumpWidget(_host(const MoreScreen()));
     // Removed rows must be gone.
     expect(find.text('Delete all data'), findsNothing);
-    expect(find.text('Export data'), findsNothing);
     expect(find.text('Cloud backup'), findsNothing);
+    // Data section: live CSV export and the notifications toggle (default off).
+    expect(find.text('Export data'), findsOneWidget);
+    expect(find.text('Notifications'), findsOneWidget);
     // Live counts and wired preferences remain.
     expect(find.text('Recurring transactions'), findsOneWidget);
     expect(find.text('Currency'), findsOneWidget);

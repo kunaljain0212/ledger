@@ -8,10 +8,13 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/app_settings.dart';
+import '../../data/notification_planner.dart';
+import '../../data/notification_service.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../widgets/common.dart';
 import '../app_lock/lock_controller.dart';
+import 'export_data.dart';
 
 /// Real app version via package_info_plus; falls back to a plain name when
 /// platform info is unavailable (e.g. widget tests).
@@ -39,8 +42,10 @@ class _Row {
 /// The "More" tab: grouped app settings. Every interactive row is live —
 /// navigation, a toggle, or a picker that persists to the user's settings doc.
 /// Unimplemented preferences are labelled "Coming soon" rather than shown as
-/// if they work. Destructive and unused rows (delete-all, export/import,
-/// cloud backup) are intentionally absent: this is a personal single-user app.
+/// if they work. Destructive and unused rows (delete-all, import, cloud
+/// backup) are intentionally absent: this is a personal single-user app.
+/// The Data section holds the live CSV export and the local-notifications
+/// toggle.
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
 
@@ -49,6 +54,7 @@ class MoreScreen extends ConsumerWidget {
     final repo = ref.watch(ledgerRepositoryProvider);
     final settings = ref.watch(appSettingsProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
+    final notificationsOn = ref.watch(notificationsEnabledProvider);
     final lockStatus = ref.watch(appLockStatusProvider).valueOrNull ?? '…';
     final info = ref.watch(packageInfoProvider).valueOrNull;
 
@@ -71,6 +77,35 @@ class MoreScreen extends ConsumerWidget {
     }
 
     final notifier = ref.read(appSettingsProvider.notifier);
+
+    Future<void> toggleNotifications() async {
+      final service = ref.read(notificationServiceProvider);
+      final enabled = ref.read(notificationsEnabledProvider.notifier);
+      if (notificationsOn) {
+        enabled.set(false);
+        await service.cancelAll();
+        return;
+      }
+      // Only ask the OS for permission at the moment the user opts in.
+      final granted = await service.requestPermission();
+      if (!granted) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(SnackBar(
+              content: Text(
+                  'Notifications are blocked — allow them in system settings first.',
+                  style: AppType.sans(13, color: AppColors.textOnInk)),
+              backgroundColor: AppColors.inkCard,
+              behavior: SnackBarBehavior.floating,
+            ));
+        }
+        return;
+      }
+      enabled.set(true);
+      await service
+          .schedule(planLedgerNotifications(ref.read(ledgerRepositoryProvider)));
+    }
 
     final groups = <(String, List<_Row>)>[
       (
@@ -129,6 +164,18 @@ class MoreScreen extends ConsumerWidget {
             ref.invalidate(appLockStatusProvider);
             await ref.read(lockControllerProvider.notifier).refreshLockConfigured();
           }),
+        ],
+      ),
+      (
+        'Data',
+        [
+          _Row('Export data',
+              sub: 'Transactions & balances as CSV, via the share sheet',
+              onTap: () => exportLedgerData(context, ref)),
+          _Row('Notifications',
+              value: notificationsOn ? 'On' : 'Off',
+              sub: 'Card due-date and recurring-review reminders',
+              onTap: toggleNotifications),
         ],
       ),
       if (kDebugMode)
