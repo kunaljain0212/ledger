@@ -12,7 +12,12 @@
           "package_name": "com.kunal.ledger"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCHVovsI1Aro8_WPFloMGIj5WocyYx0DPo"
@@ -20,7 +25,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "982264761107-2m6r117tu5h0791jvvijpg5c2qjgs535.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.kunal.ledger"
+              }
+            }
+          ]
         }
       }
     },
@@ -31,7 +48,20 @@
           "package_name": "com.kunal.ledger"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "982264761107-3etueb6kkqhja5kii9f51mrp06rg44ae.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.kunal.ledger",
+            "certificate_hash": "1d732871c5687b97c9d7f3ce25902e98ba25336c"
+          }
+        },
+        {
+          "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCHVovsI1Aro8_WPFloMGIj5WocyYx0DPo"
@@ -39,7 +69,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "982264761107-2m6r117tu5h0791jvvijpg5c2qjgs535.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.kunal.ledger"
+              }
+            }
+          ]
         }
       }
     }
