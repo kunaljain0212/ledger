@@ -1,6 +1,8 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
@@ -54,9 +56,50 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     super.dispose();
   }
 
+  bool _linkingGoogle = false;
+
   int get _balanceRupees => int.tryParse(_balanceController.text.trim()) ?? 0;
   bool get _canSave => _nameController.text.trim().isNotEmpty && !_saving;
   bool get _isCard => _types[_selectedType].$1 == AccountType.creditCard;
+
+  /// One-tap Google backup from onboarding. Links the current anonymous
+  /// identity so the ledger survives reinstall. If that Google account already
+  /// owns a ledger, we send the user to the full Account screen where the
+  /// sign-in-and-switch flow (with its explicit warning) lives.
+  Future<void> _backupWithGoogle() async {
+    if (_linkingGoogle) return;
+    setState(() => _linkingGoogle = true);
+    try {
+      final cred = await ref.read(authServiceProvider).linkWithGoogle();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Backed up as ${cred.user?.email ?? 'your Google account'}.'),
+        ));
+      }
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      const inUse = {
+        'credential-already-in-use',
+        'email-already-in-use',
+        'account-exists-with-different-credential',
+      };
+      if (inUse.contains(e.code)) {
+        context.push('/account');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Couldn't back up: ${e.message ?? e.code}")),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Something went wrong: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _linkingGoogle = false);
+    }
+  }
 
   /// Parses a day-of-month field; only 1–31 is accepted.
   int? _day(TextEditingController c) {
@@ -122,6 +165,57 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
+  /// Optional backup prompt. When already linked, shows a confirmation row;
+  /// when anonymous, offers one-tap Google and a route to the email option.
+  Widget _buildBackupCard() {
+    final user = ref.watch(currentUserProvider).valueOrNull;
+    final linked = user != null && !user.isAnonymous;
+    if (linked) {
+      return Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: AppColors.greenTintBg,
+          borderRadius: BorderRadius.circular(Radii.card),
+        ),
+        child: Row(children: [
+          const Icon(Icons.cloud_done_outlined, size: 18, color: AppColors.green),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('Backed up as ${user.email ?? 'your account'}.',
+                style: AppType.sans(12.5, weight: FontWeight.w500)),
+          ),
+        ]),
+      );
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      GestureDetector(
+        onTap: _linkingGoogle ? null : _backupWithGoogle,
+        child: Container(
+          height: 48,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppColors.inkCard,
+            borderRadius: BorderRadius.circular(Radii.button),
+          ),
+          child: _linkingGoogle
+              ? const SizedBox(
+                  width: 18, height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : Text('Continue with Google',
+                  style: AppType.sans(14, weight: FontWeight.w600, color: AppColors.textOnInk)),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Center(
+        child: GestureDetector(
+          onTap: () => context.push('/account'),
+          child: Text('Back up with email instead',
+              style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.green)),
+        ),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final balanceStr = _balanceRupees > 0
@@ -152,9 +246,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     style: AppType.serif(34, color: AppColors.textPrimary, height: 1.15)),
                 const SizedBox(height: 10),
                 Text(
-                  'Ledger keeps balances that you enter and can correct any time — they are not pulled from a bank. For now your data lives under a private identity on this device — until sign-in linking ships, it can\'t be recovered if the device is lost.',
+                  'Ledger keeps balances that you enter and can correct any time — they are not pulled from a bank. Back up now with Google so your ledger survives a reinstall and can be restored on any device.',
                   style: AppType.sans(13.5, height: 1.6, color: AppColors.textSecondary),
                 ),
+                const SizedBox(height: 20),
+                _buildBackupCard(),
                 const SizedBox(height: 24),
                 Text('ACCOUNT TYPE', style: AppType.overline),
                 const SizedBox(height: 9),

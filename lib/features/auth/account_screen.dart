@@ -97,18 +97,18 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             'device stays behind under the old identity and will no longer be '
             'visible here.');
         if (proceed != true) return;
-        await _run('google', () async {
-          final auth = ref.read(authServiceProvider);
-          // Reuse the credential from the failed link when available to skip a
-          // second web round-trip; otherwise run the provider flow again.
-          final pending = e.credential;
-          final cred = pending != null
-              ? await ref.read(firebaseAuthProvider).signInWithCredential(pending)
-              : await auth.signInWithGoogle();
-          _resetLocalLedger();
-          _snack('Signed in as ${cred.user?.email ?? 'your Google account'}. '
-              'Loading that ledger…');
-        });
+        // Runs while _busy is still set by the outer _run — do NOT re-enter
+        // _run here (its busy guard would make this a silent no-op).
+        final auth = ref.read(authServiceProvider);
+        // Reuse the credential from the failed link when available to skip a
+        // second web round-trip; otherwise run the provider flow again.
+        final pending = e.credential;
+        final cred = pending != null
+            ? await ref.read(firebaseAuthProvider).signInWithCredential(pending)
+            : await auth.signInWithGoogle();
+        _resetLocalLedger();
+        _snack('Signed in as ${cred.user?.email ?? 'your Google account'}. '
+            'Loading that ledger…');
       });
 
   Future<void> _linkEmail() => _run('email', () async {
@@ -133,13 +133,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             'this app to that ledger — the data currently on this device stays '
             'behind under the old identity and will no longer be visible here.');
         if (proceed != true) return;
-        await _run('email', () async {
-          await ref
-              .read(authServiceProvider)
-              .signInWithEmail(email, _password.text);
-          _resetLocalLedger();
-          _snack('Signed in as $email. Loading that ledger…');
-        });
+        // Runs while _busy is still set by the outer _run — do NOT re-enter
+        // _run here (its busy guard would make this a silent no-op).
+        await ref
+            .read(authServiceProvider)
+            .signInWithEmail(email, _password.text);
+        _resetLocalLedger();
+        _snack('Signed in as $email. Loading that ledger…');
       });
 
   Future<bool?> _confirmSwitch(String message) {

@@ -27,6 +27,14 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Let the Firebase Auth SDK's own redirect activity handle the
+                 Google web-flow OAuth callback. Without this, Flutter's default
+                 deep-link handling forwards the com.googleusercontent…/app-1-…
+                 callback URL into go_router, which has no such route. The app
+                 has no legitimate inbound deep links of its own. -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
