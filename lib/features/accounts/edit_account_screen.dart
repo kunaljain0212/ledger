@@ -28,6 +28,9 @@ class EditAccountScreen extends ConsumerStatefulWidget {
 class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
   final _name = TextEditingController();
   final _institution = TextEditingController();
+  final _limit = TextEditingController();
+  final _stmtDay = TextEditingController();
+  final _dueDay = TextEditingController();
   AccountType _type = AccountType.bank;
   bool _includeInNetWorth = true;
   bool _loaded = false;
@@ -37,6 +40,9 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
   void dispose() {
     _name.dispose();
     _institution.dispose();
+    _limit.dispose();
+    _stmtDay.dispose();
+    _dueDay.dispose();
     super.dispose();
   }
 
@@ -47,11 +53,42 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
     _institution.text = a.institution ?? '';
     _type = a.type;
     _includeInNetWorth = a.includeInNetWorth;
+    final card = a.card;
+    if (card != null) {
+      if (card.limitMinor > 0) _limit.text = (card.limitMinor ~/ 100).toString();
+      if (card.statementDay != null) _stmtDay.text = card.statementDay.toString();
+      if (card.dueDay != null) _dueDay.text = card.dueDay.toString();
+    }
+  }
+
+  /// 1–31 or null; out-of-range entries are treated as unset.
+  static int? _day(TextEditingController c) {
+    final v = int.tryParse(c.text.trim());
+    return (v != null && v >= 1 && v <= 31) ? v : null;
+  }
+
+  /// The card details as stored fields, or null when not a credit card.
+  Map<String, dynamic>? _cardMap(Account a) {
+    if (_type != AccountType.creditCard) return a.card?.toMap();
+    final limit = int.tryParse(_limit.text.trim());
+    if (limit == null && _day(_stmtDay) == null && _day(_dueDay) == null) {
+      return a.card?.toMap();
+    }
+    return CreditCardInfo(
+      limitMinor: limit != null
+          ? Money.fromMajor(limit).minorUnits
+          : (a.card?.limitMinor ?? 0),
+      statementDay: _day(_stmtDay) ?? a.card?.statementDay,
+      dueDay: _day(_dueDay) ?? a.card?.dueDay,
+      last4: a.card?.last4,
+      nickname: a.card?.nickname,
+    ).toMap();
   }
 
   Future<void> _save() async {
     final writer = ref.read(accountWriterProvider);
-    if (writer == null || _name.text.trim().isEmpty) return;
+    final account = ref.read(ledgerRepositoryProvider).accountById(widget.accountId);
+    if (writer == null || account == null || _name.text.trim().isEmpty) return;
     setState(() => _saving = true);
     try {
       await writer.update(widget.accountId, {
@@ -59,6 +96,7 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
         'institution': _institution.text.trim().isEmpty ? null : _institution.text.trim(),
         'type': _type.name,
         'includeInNetWorth': _includeInNetWorth,
+        'card': _cardMap(account),
       });
       if (mounted) {
         _snack('Account updated');
@@ -221,6 +259,50 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
                   _switchRow('Include in net worth', _includeInNetWorth,
                       (v) => setState(() => _includeInNetWorth = v)),
                 ]),
+                if (_type == AccountType.creditCard) ...[
+                  const SizedBox(height: 20),
+                  Text('CARD DETAILS', style: AppType.overline),
+                  const SizedBox(height: 9),
+                  _card([
+                    _fieldRow('Credit limit (₹)', child: TextField(
+                      controller: _limit,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: AppType.sans(13.5, weight: FontWeight.w500),
+                      cursorColor: AppColors.green,
+                      decoration: _dec('e.g. 200000'),
+                    )),
+                    _divider(),
+                    _fieldRow('Statement day (1–31)', child: TextField(
+                      controller: _stmtDay,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(2),
+                      ],
+                      style: AppType.sans(13.5, weight: FontWeight.w500),
+                      cursorColor: AppColors.green,
+                      decoration: _dec('e.g. 18'),
+                    )),
+                    _divider(),
+                    _fieldRow('Payment due day (1–31)', child: TextField(
+                      controller: _dueDay,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(2),
+                      ],
+                      style: AppType.sans(13.5, weight: FontWeight.w500),
+                      cursorColor: AppColors.green,
+                      decoration: _dec('e.g. 5'),
+                    )),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(
+                    'These power statements, due-date reminders and utilisation.',
+                    style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Row(children: [
                   Text('SUB-ACCOUNTS', style: AppType.overline),

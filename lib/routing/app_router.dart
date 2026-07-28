@@ -38,6 +38,15 @@ const _startOverride = String.fromEnvironment('START', defaultValue: '/');
 GoRouter buildRouter() {
   return GoRouter(
     initialLocation: _startOverride,
+    // OAuth redirects (Google sign-in web flow) re-enter the app as deep links
+    // with an external scheme (com.googleusercontent.apps.… / app-1-…). They
+    // are consumed by the Firebase Auth SDK, but the platform also forwards
+    // them here, where no route matches. Swallow them silently — the user
+    // stays exactly where they were — and only fall back to Home for genuinely
+    // broken in-app locations.
+    onException: (context, state, router) {
+      if (!state.uri.hasScheme) router.go('/');
+    },
     routes: [
       GoRoute(path: '/', builder: (context, state) => const AppShell()),
       GoRoute(
