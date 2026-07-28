@@ -102,10 +102,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
     setState(() => _saving = true);
     try {
+      // A card's outstanding is carried as a negative balance (liability);
+      // asset accounts store what you have as a positive balance.
+      final signedOpening =
+          (_isCard ? -1 : 1) * Money.fromMajor(_balanceRupees).minorUnits;
       await writer.createWithFirstSub(
         account: account,
         subName: _subController.text.trim().isEmpty ? 'Main' : _subController.text.trim(),
-        openingBalanceMinor: Money.fromMajor(_balanceRupees).minorUnits,
+        openingBalanceMinor: signedOpening,
       );
       widget.onDone();
     } catch (_) {
@@ -202,7 +206,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       child: Row(children: [
                         SizedBox(
                             width: 120,
-                            child: Text('Opening balance',
+                            child: Text(_isCard ? 'Current outstanding' : 'Opening balance',
                                 style: AppType.sans(10.5, color: AppColors.textTertiary))),
                         Expanded(
                           child: Row(children: [
@@ -256,7 +260,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 ],
                 const SizedBox(height: 10),
                 Text(
-                  'Total $balanceStr · balances are entered by you. You can correct them any time — corrections are not counted as income.',
+                  _isCard
+                      ? 'Outstanding $balanceStr · counted as card debt, never as income. You can correct it any time.'
+                      : 'Total $balanceStr · balances are entered by you. You can correct them any time — corrections are not counted as income.',
                   style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
                 ),
               ],

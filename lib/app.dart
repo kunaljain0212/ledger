@@ -5,7 +5,13 @@ import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 import 'data/app_settings.dart';
 import 'features/app_lock/lock_controller.dart' as app_lock;
+import 'features/app_lock/lock_screen.dart';
 import 'routing/app_router.dart';
+
+/// `--dart-define=START=<route>` (debug screenshots) also bypasses the lock
+/// overlay so captures land directly on the requested screen.
+const _lockBypassed =
+    String.fromEnvironment('START', defaultValue: '/') != '/';
 
 /// Root application widget.
 ///
@@ -13,9 +19,10 @@ import 'routing/app_router.dart';
 /// - **Theme**: maps the persisted Appearance setting (System/Light/Dark) to
 ///   [ThemeMode] and keeps the [AppColors] token layer in sync with the
 ///   effective brightness so every screen renders from the right tokens.
-/// - **App lock**: bridges the lock controller's state into the router's
-///   `refreshListenable` so flipping to locked immediately redirects to
-///   `/lock` (and unlocking restores the previous location).
+/// - **App lock**: renders the lock screen as an opaque overlay ABOVE the
+///   router whenever the controller is locked. Locking never navigates, so
+///   the selected tab and any pushed screens survive a background →
+///   re-lock → unlock cycle intact.
 class LedgerApp extends ConsumerStatefulWidget {
   const LedgerApp({super.key});
 
@@ -25,11 +32,7 @@ class LedgerApp extends ConsumerStatefulWidget {
 
 class _LedgerAppState extends ConsumerState<LedgerApp>
     with WidgetsBindingObserver {
-  final _routerRefresh = _RouterRefresh();
-  late final _router = buildRouter(
-    isLocked: () => ref.read(app_lock.lockControllerProvider).locked,
-    refreshListenable: _routerRefresh,
-  );
+  final _router = buildRouter();
 
   @override
   void initState() {
@@ -40,7 +43,6 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _routerRefresh.dispose();
     super.dispose();
   }
 
@@ -52,12 +54,6 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
 
   @override
   Widget build(BuildContext context) {
-    // Keep the router in sync with the lock state.
-    ref.listen<app_lock.LockState>(app_lock.lockControllerProvider,
-        (previous, next) {
-      if (previous?.locked != next.locked) _routerRefresh.pulse();
-    });
-
     final appearance =
         ref.watch(appSettingsProvider.select((s) => s.appearance));
     final themeMode = switch (appearance) {
@@ -82,16 +78,25 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
       routerConfig: _router,
       // Screens read colours from the static token layer rather than
       // Theme.of, so force a full rebuild when the effective mode changes.
-      builder: (context, child) => KeyedSubtree(
-        key: ValueKey(effectiveBrightness),
-        child: child ?? const SizedBox.shrink(),
-      ),
+      builder: (context, child) {
+        final locked =
+            ref.watch(app_lock.lockControllerProvider.select((s) => s.locked));
+        return KeyedSubtree(
+          key: ValueKey(effectiveBrightness),
+          // The lock renders as an opaque overlay above the navigator, so
+          // locking/unlocking never disturbs navigation state. The navigator
+          // stays mounted (and hidden) underneath; it also means the OS
+          // app-switcher snapshot shows the lock, not balances.
+          child: Stack(children: [
+            child ?? const SizedBox.shrink(),
+            if (locked && !_lockBypassed)
+              LockScreen(onUnlock: () {
+                // Unlocking flips the controller state, which hides this
+                // overlay; nothing to navigate.
+              }),
+          ]),
+        );
+      },
     );
   }
-}
-
-/// Tiny [ChangeNotifier] bridge: the router listens to it, the app pulses it
-/// whenever the lock state changes.
-class _RouterRefresh extends ChangeNotifier {
-  void pulse() => notifyListeners();
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/money/money.dart';
@@ -49,9 +50,11 @@ class AddTransactionScreen extends ConsumerStatefulWidget {
 class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   TransactionKind _type = TransactionKind.expense;
 
-  /// Raw keypad entry in major units, optionally with one '.' and up to two
-  /// decimal digits (paise), e.g. '0', '120', '99.5', '99.99'.
-  String _amount = '0';
+  /// Raw amount entry in major units, optionally with one '.' and up to two
+  /// decimal digits (paise), e.g. '', '120', '99.5', '99.99'. Backed by the
+  /// system decimal keyboard; [_AmountInputFormatter] enforces the shape.
+  final TextEditingController _amountCtrl = TextEditingController();
+  final FocusNode _amountFocus = FocusNode();
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _descCtrl = TextEditingController();
   String? _sourceSubId;
@@ -81,7 +84,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       _seeded = true;
       _editing = widget.args?.edit; // only edit mode updates in place
       _type = seed.kind;
-      _amount = _amountStringFromMinor(seed.amountMinor);
+      _amountCtrl.text = _amountStringFromMinor(seed.amountMinor);
       _titleCtrl.text = seed.title;
       _descCtrl.text = seed.description ?? '';
       _tagId = seed.tagId;
@@ -102,10 +105,14 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     } else if (widget.args?.initialKind != null) {
       _type = widget.args!.initialKind!;
     }
+    // Re-evaluate Save gating and the amount preview as the user types.
+    _amountCtrl.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
+    _amountCtrl.dispose();
+    _amountFocus.dispose();
     _titleCtrl.dispose();
     _descCtrl.dispose();
     super.dispose();
@@ -114,7 +121,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   /// Renders minor units back into the keypad string, preserving paise
   /// (`12345` → `'123.45'`, `12300` → `'123'`).
   static String _amountStringFromMinor(int minor) {
-    if (minor <= 0) return '0';
+    if (minor <= 0) return '';
     final rupees = minor ~/ 100;
     final paise = minor % 100;
     if (paise == 0) return rupees.toString();
@@ -133,9 +140,10 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
 
   /// The entered amount in minor units (paise), without truncation.
   int get _amountMinor {
-    final dot = _amount.indexOf('.');
-    final intPart = dot < 0 ? _amount : _amount.substring(0, dot);
-    final fracPart = (dot < 0 ? '' : _amount.substring(dot + 1)).padRight(2, '0');
+    final text = _amountCtrl.text;
+    final dot = text.indexOf('.');
+    final intPart = dot < 0 ? text : text.substring(0, dot);
+    final fracPart = (dot < 0 ? '' : text.substring(dot + 1)).padRight(2, '0');
     final rupees = int.tryParse(intPart.isEmpty ? '0' : intPart) ?? 0;
     final paise = int.tryParse(fracPart) ?? 0;
     return rupees * 100 + paise;
@@ -155,34 +163,6 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
 
   /// Max digits in the rupee (integer) part of the entry.
   static const int _maxIntDigits = 9;
-
-  void _tap(String k) {
-    setState(() {
-      if (k == '⌫') {
-        _amount = _amount.length <= 1 ? '0' : _amount.substring(0, _amount.length - 1);
-      } else if (k == '.') {
-        if (!_amount.contains('.')) _amount = '$_amount.';
-      } else if (k == '00') {
-        _appendDigit('0');
-        _appendDigit('0');
-      } else {
-        _appendDigit(k);
-      }
-    });
-  }
-
-  /// Appends a single digit, enforcing max 2 decimal digits and a capped
-  /// integer part.
-  void _appendDigit(String d) {
-    final dot = _amount.indexOf('.');
-    if (dot >= 0) {
-      if (_amount.length - dot - 1 < 2) _amount += d;
-    } else if (_amount == '0') {
-      _amount = d;
-    } else if (_amount.length < _maxIntDigits) {
-      _amount += d;
-    }
-  }
 
   /// Default the source/tag from the repository the first time we build.
   void _ensureDefaults(LedgerRepository repo) {
@@ -359,7 +339,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   /// Serialises the form fields for dirty-detection against [_baseline].
   String _snapshot() => [
         _type.name,
-        _amount,
+        _amountCtrl.text,
         _titleCtrl.text,
         _descCtrl.text,
         _sourceSubId ?? '',
@@ -475,12 +455,30 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   style: AppType.sans(11,
                       weight: FontWeight.w500, color: AppColors.textTertiary, letterSpacing: 1.1)),
               const SizedBox(height: 8),
-              FittedBox(
-                child: Text('$signPrefix${MoneyFormatter.magnitude(money)}',
-                    style: AppType.serif(52, color: amtColor)),
-              ),
+              Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text('$signPrefix₹', style: AppType.serif(52, color: amtColor)),
+                IntrinsicWidth(
+                  child: TextField(
+                    controller: _amountCtrl,
+                    focusNode: _amountFocus,
+                    autofocus: !_seeded,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [_AmountInputFormatter(maxIntDigits: _maxIntDigits)],
+                    textInputAction: TextInputAction.done,
+                    style: AppType.serif(52, color: amtColor),
+                    cursorColor: amtColor,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                      hintText: '0',
+                      hintStyle: AppType.serif(52, color: AppColors.textTertiary),
+                    ),
+                  ),
+                ),
+              ]),
               const SizedBox(height: 4),
-              Text(_amountMinor > 0 ? 'Tap a key to edit the amount' : 'Enter an amount to continue',
+              Text(_amountMinor > 0 ? MoneyFormatter.magnitude(money) : 'Enter an amount to continue',
                   style: AppType.sans(11.5, color: AppColors.textTertiary)),
             ]),
           ),
@@ -538,7 +536,6 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
               ]),
             ),
           ),
-          _Keypad(onTap: _tap, onDone: _canSave ? () => _save(repo) : null),
         ]),
       ),
     );
@@ -703,64 +700,17 @@ class _Segment extends StatelessWidget {
   }
 }
 
-class _Keypad extends StatelessWidget {
-  const _Keypad({required this.onTap, this.onDone});
-  final void Function(String) onTap;
-
-  /// Invoked by the ✓ key; null disables it (amount not yet valid).
-  final VoidCallback? onDone;
-
-  static const _keys = ['1', '2', '3', '⌫', '4', '5', '6', '·', '7', '8', '9', '', '00', '0', '.', '✓'];
-
-  /// Keys forwarded to [onTap]; '·' is an alias for the decimal separator.
-  static String _value(String k) => k == '·' ? '.' : k;
+/// Restricts the system-keyboard amount entry to digits with at most one
+/// decimal separator, two decimal digits, and a capped integer part.
+class _AmountInputFormatter extends TextInputFormatter {
+  _AmountInputFormatter({required this.maxIntDigits});
+  final int maxIntDigits;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(6, 9, 6, 30),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.hairline)),
-      ).copyWith(color: AppColors.fillStrong),
-      child: GridView.count(
-        crossAxisCount: 4,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        crossAxisSpacing: 7,
-        mainAxisSpacing: 7,
-        childAspectRatio: 2.0,
-        children: [for (final k in _keys) _key(k)],
-      ),
-    );
-  }
-
-  Widget _key(String k) {
-    if (k.isEmpty) return const SizedBox.shrink();
-    final isDone = k == '✓';
-    final isBksp = k == '⌫';
-    return Material(
-      color: isDone
-          ? (onDone == null ? AppColors.fillStrong : AppColors.green)
-          : isBksp
-              ? AppColors.fill
-              : AppColors.surface,
-      borderRadius: BorderRadius.circular(11),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(11),
-        onTap: isDone ? onDone : () => onTap(_value(k)),
-        child: Container(
-          height: 46,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(11),
-            border: (isDone || isBksp) ? null : Border.all(color: AppColors.hairline),
-          ),
-          child: Text(k,
-              style: AppType.sans(isDone ? 17 : (isBksp ? 16 : 20),
-                  weight: isDone ? FontWeight.w600 : FontWeight.w500,
-                  color: isDone ? AppColors.textOnInk : (isBksp ? AppColors.neutralFg : AppColors.textPrimary))),
-        ),
-      ),
-    );
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = newValue.text.replaceAll(',', '.');
+    if (text.isEmpty) return newValue.copyWith(text: '');
+    final ok = RegExp('^\\d{0,$maxIntDigits}(\\.\\d{0,2})?\$').hasMatch(text);
+    return ok ? newValue.copyWith(text: text) : oldValue;
   }
 }
