@@ -51,7 +51,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyCHVovsI1Aro8_WPFloMGIj5WocyYx0DPo',
-    appId: '1:982264761107:android:2394be629ffee9c31428e6',
+    appId: '1:982264761107:android:eed1b373be40def11428e6',
     messagingSenderId: '982264761107',
     projectId: 'ledger-app-5541fc',
     storageBucket: 'ledger-app-5541fc.firebasestorage.app',
@@ -59,7 +59,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyDRbH7MwUw_EXDLH6wRdhbgWsmFbWK_9Es',
-    appId: '1:982264761107:ios:e88d0af91b1881121428e6',
+    appId: '1:982264761107:ios:bd0dcdc09f0ec9cf1428e6',
     messagingSenderId: '982264761107',
     projectId: 'ledger-app-5541fc',
     storageBucket: 'ledger-app-5541fc.firebasestorage.app',

@@ -10,6 +10,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
+import 'chart_tooltip.dart';
 
 /// Statistics — explains where money went and whether net worth is growing,
 /// derived entirely from the canonical transactions + balances (no hardcoded
@@ -211,13 +212,39 @@ class _EmptyNote extends StatelessWidget {
       );
 }
 
-class _NetWorthHero extends StatelessWidget {
+/// Formats the change between two consecutive chart values as a compact
+/// "+12% vs Jun" string (percent when the base allows it, absolute delta
+/// otherwise; absolute deltas are suppressed while balances are hidden).
+String? _deltaVs(int cur, int prev, String vsLabel, {required bool hidden}) {
+  final diff = cur - prev;
+  if (diff == 0) return 'No change vs $vsLabel';
+  final sign = diff > 0 ? '+' : '−';
+  if (prev != 0) {
+    final pct = diff.abs() / prev.abs() * 100;
+    final s = pct >= 10 ? pct.round().toString() : pct.toStringAsFixed(1);
+    return '$sign$s% vs $vsLabel';
+  }
+  if (hidden) return null; // Don't leak an absolute amount through the delta.
+  return '$sign${MoneyFormatter.magnitude(Money(diff))} vs $vsLabel';
+}
+
+class _NetWorthHero extends StatefulWidget {
   const _NetWorthHero({required this.stats, required this.hidden});
   final Statistics stats;
   final bool hidden;
 
   @override
+  State<_NetWorthHero> createState() => _NetWorthHeroState();
+}
+
+class _NetWorthHeroState extends State<_NetWorthHero> {
+  /// Selected month index on the sparkline; null → no guide/tooltip shown.
+  int? _sel;
+
+  @override
   Widget build(BuildContext context) {
+    final stats = widget.stats;
+    final hidden = widget.hidden;
     // Build a net-worth series from the trailing months' cash flow, anchored to
     // the current net worth (an honest approximation until balance-update
     // history is recorded per ADR-0002).
@@ -250,11 +277,59 @@ class _NetWorthHero extends StatelessWidget {
                 : 'Assets ${MoneyFormatter.magnitude(stats.summary.assets)} · card debt ${MoneyFormatter.magnitude(stats.summary.liabilities)}',
             style: AppType.sans(11.5, color: AppColors.textOnInk.withValues(alpha: .5))),
         const SizedBox(height: 16),
-        SizedBox(
-          height: 96,
-          width: double.infinity,
-          child: CustomPaint(painter: _SparklinePainter(series, maxV, minV)),
-        ),
+        LayoutBuilder(builder: (context, box) {
+          const chartH = 96.0;
+          final w = box.maxWidth;
+          final n = series.length;
+          final sel = (_sel != null && _sel! < n) ? _sel : null;
+          final range = (maxV - minV) == 0 ? 1 : (maxV - minV);
+          int idxAt(double dx) =>
+              n < 2 ? 0 : (dx / w * (n - 1)).round().clamp(0, n - 1);
+          Offset pointFor(int i) => Offset(
+              n < 2 ? w / 2 : w * i / (n - 1),
+              chartH * (1 - (series[i] - minV) / range) * 0.9 + chartH * 0.05);
+          return Semantics(
+            label:
+                'Net worth chart. Tap or drag to inspect a month.',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (d) {
+                if (n == 0) return;
+                final i = idxAt(d.localPosition.dx);
+                setState(() => _sel = _sel == i ? null : i);
+              },
+              onHorizontalDragStart: (d) {
+                if (n == 0) return;
+                setState(() => _sel = idxAt(d.localPosition.dx));
+              },
+              onHorizontalDragUpdate: (d) {
+                if (n == 0) return;
+                setState(() => _sel = idxAt(d.localPosition.dx));
+              },
+              child: SizedBox(
+                key: const Key('statsNetWorthChart'),
+                height: chartH,
+                width: double.infinity,
+                child: Stack(children: [
+                  Positioned.fill(
+                    child: CustomPaint(
+                        painter:
+                            _SparklinePainter(series, maxV, minV, selected: sel)),
+                  ),
+                  if (sel != null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomSingleChildLayout(
+                          delegate: ChartTooltipLayout(pointFor(sel)),
+                          child: _netWorthTooltip(series, sel),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+          );
+        }),
         const SizedBox(height: 4),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -266,13 +341,48 @@ class _NetWorthHero extends StatelessWidget {
       ]),
     );
   }
+
+  /// The bubble shown over the sparkline: month, net worth, change vs prev.
+  Widget _netWorthTooltip(List<int> series, int i) {
+    final label = i < widget.stats.months.length ? widget.stats.months[i].label : '';
+    final value = widget.hidden
+        ? MoneyFormatter.hiddenMask
+        : MoneyFormatter.signed(Money(series[i]));
+    final delta = i > 0
+        ? _deltaVs(series[i], series[i - 1], widget.stats.months[i - 1].label,
+            hidden: widget.hidden)
+        : null;
+    return ChartTooltipBubble(
+      key: const Key('netWorthTooltip'),
+      // Light surface bubble on the dark ink hero.
+      onInk: true,
+      semanticsLabel:
+          'Net worth in $label: $value${delta != null ? '. $delta' : ''}',
+      children: [
+        Text(label.toUpperCase(),
+            style: AppType.sans(9.5,
+                weight: FontWeight.w600,
+                color: AppColors.textTertiary,
+                letterSpacing: .8)),
+        const SizedBox(height: 2),
+        Text(value, style: AppType.serif(19, color: AppColors.textPrimary)),
+        if (delta != null) ...[
+          const SizedBox(height: 2),
+          Text(delta,
+              style: AppType.sans(10.5,
+                  color: AppColors.textSecondary, numeric: true)),
+        ],
+      ],
+    );
+  }
 }
 
 class _SparklinePainter extends CustomPainter {
-  _SparklinePainter(this.series, this.maxV, this.minV);
+  _SparklinePainter(this.series, this.maxV, this.minV, {this.selected});
   final List<int> series;
   final int maxV;
   final int minV;
+  final int? selected;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -304,51 +414,123 @@ class _SparklinePainter extends CustomPainter {
         ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round,
     );
+
+    // Selection guide: vertical hairline through the month + a marker dot.
+    final sel = selected;
+    if (sel != null && sel >= 0 && sel < series.length) {
+      final x = size.width * sel / (series.length - 1);
+      final y = size.height * (1 - (series[sel] - minV) / range) * 0.9 +
+          size.height * 0.05;
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        Paint()
+          ..color = AppColors.textOnInk.withValues(alpha: .35)
+          ..strokeWidth = 1,
+      );
+      canvas.drawCircle(Offset(x, y), 5.5,
+          Paint()..color = AppColors.textOnInk.withValues(alpha: .9));
+      canvas.drawCircle(Offset(x, y), 3.5, Paint()..color = AppColors.green);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _SparklinePainter old) => old.series != series;
+  bool shouldRepaint(covariant _SparklinePainter old) =>
+      old.series != series || old.selected != selected;
 }
 
-class _IncomeVsSpending extends StatelessWidget {
+class _IncomeVsSpending extends StatefulWidget {
   const _IncomeVsSpending({required this.months, required this.hidden});
   final List<MonthFlow> months;
   final bool hidden;
 
   @override
+  State<_IncomeVsSpending> createState() => _IncomeVsSpendingState();
+}
+
+class _IncomeVsSpendingState extends State<_IncomeVsSpending> {
+  /// Selected month index; null → no bar highlighted, no tooltip.
+  int? _sel;
+
+  @override
   Widget build(BuildContext context) {
+    final months = widget.months;
     final maxV = months.fold<int>(1, (m, f) {
       final hi = f.incomeMinor > f.spendingMinor ? f.incomeMinor : f.spendingMinor;
       return hi > m ? hi : m;
     });
+    final sel = (_sel != null && _sel! < months.length) ? _sel : null;
     return Column(children: [
-      SizedBox(
-        height: 120,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            for (final m in months)
-              Expanded(
-                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  SizedBox(
-                    height: 100,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _bar(m.incomeMinor / maxV, AppColors.green),
-                        const SizedBox(width: 3),
-                        _bar(m.spendingMinor / maxV, AppColors.terracottaSoft),
-                      ],
+      LayoutBuilder(builder: (context, box) {
+        final n = months.length;
+        return SizedBox(
+          height: 120,
+          child: Stack(children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final (i, m) in months.indexed)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      label: 'Show details for ${m.label}',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => _sel = _sel == i ? null : i),
+                        child: Container(
+                          key: Key('statsMonthBar$i'),
+                          decoration: BoxDecoration(
+                            color: sel == i ? AppColors.fill : null,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                SizedBox(
+                                  height: 100,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      _bar(m.incomeMinor / maxV, AppColors.green,
+                                          dimmed: sel != null && sel != i),
+                                      const SizedBox(width: 3),
+                                      _bar(m.spendingMinor / maxV,
+                                          AppColors.terracottaSoft,
+                                          dimmed: sel != null && sel != i),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(m.label,
+                                    style: AppType.sans(10,
+                                        weight: sel == i
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: sel == i
+                                            ? AppColors.textPrimary
+                                            : AppColors.textTertiary)),
+                              ]),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(m.label, style: AppType.sans(10, weight: FontWeight.w500, color: AppColors.textTertiary)),
-                ]),
+              ],
+            ),
+            if (sel != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomSingleChildLayout(
+                    delegate: ChartTooltipLayout(Offset(
+                        box.maxWidth * (sel + 0.5) / n,
+                        _barTopY(months[sel], maxV))),
+                    child: _monthTooltip(sel),
+                  ),
+                ),
               ),
-          ],
-        ),
-      ),
+          ]),
+        );
+      }),
       const SizedBox(height: 12),
       Container(
         padding: const EdgeInsets.only(top: 12),
@@ -362,11 +544,85 @@ class _IncomeVsSpending extends StatelessWidget {
     ]);
   }
 
-  Widget _bar(double frac, Color color) => Container(
+  /// Y of the taller bar's top edge within the 100px bar area — the tooltip
+  /// anchor for a month column.
+  double _barTopY(MonthFlow m, int maxV) {
+    final hi = m.incomeMinor > m.spendingMinor ? m.incomeMinor : m.spendingMinor;
+    return (100 - (hi / maxV).clamp(0, 1) * 100).toDouble();
+  }
+
+  /// The bubble for a selected month: income, spending, net, change vs prev.
+  Widget _monthTooltip(int i) {
+    final months = widget.months;
+    final hidden = widget.hidden;
+    final m = months[i];
+    String fmt(int minor) =>
+        hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(Money(minor));
+    final income = fmt(m.incomeMinor);
+    final spending = fmt(m.spendingMinor);
+    final net = hidden
+        ? MoneyFormatter.hiddenMask
+        : MoneyFormatter.withFlowSign(Money(m.incomeMinor - m.spendingMinor));
+    final delta = i > 0
+        ? _deltaVs(m.spendingMinor, months[i - 1].spendingMinor,
+            months[i - 1].label, hidden: hidden)
+        : null;
+    Widget row(Color dot, String label, String value) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                    color: dot, borderRadius: BorderRadius.circular(2.5))),
+            const SizedBox(width: 5),
+            Text('$label ',
+                style: AppType.sans(10.5,
+                    color: AppColors.textOnInk.withValues(alpha: .65))),
+            Text(value,
+                style: AppType.sans(11,
+                    weight: FontWeight.w600,
+                    color: AppColors.textOnInk,
+                    numeric: true)),
+          ],
+        );
+    return ChartTooltipBubble(
+      key: const Key('monthFlowTooltip'),
+      // Ink bubble on the light surface card.
+      onInk: false,
+      semanticsLabel:
+          '${m.label}: income $income, spending $spending, net $net'
+          '${delta != null ? '. Spending $delta' : ''}',
+      children: [
+        Text(m.label.toUpperCase(),
+            style: AppType.sans(9.5,
+                weight: FontWeight.w600,
+                color: AppColors.textOnInk.withValues(alpha: .55),
+                letterSpacing: .8)),
+        const SizedBox(height: 4),
+        row(AppColors.greenOnInk, 'Income', income),
+        const SizedBox(height: 3),
+        row(AppColors.terracottaOnInk, 'Spending', spending),
+        const SizedBox(height: 4),
+        Text('Net $net',
+            style: AppType.serif(16, color: AppColors.textOnInk)),
+        if (delta != null) ...[
+          const SizedBox(height: 2),
+          Text('Spending $delta',
+              style: AppType.sans(10,
+                  color: AppColors.textOnInk.withValues(alpha: .6),
+                  numeric: true)),
+        ],
+      ],
+    );
+  }
+
+  Widget _bar(double frac, Color color, {bool dimmed = false}) => Container(
         width: 9,
         height: (frac.clamp(0, 1) * 100).toDouble(),
         decoration: BoxDecoration(
-            color: color, borderRadius: const BorderRadius.vertical(top: Radius.circular(3))),
+            color: dimmed ? color.withValues(alpha: .35) : color,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(3))),
       );
 
   Widget _legend(Color c, String label) => Row(children: [

@@ -1,0 +1,104 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ledger/core/theme/app_theme.dart';
+import 'package:ledger/features/statistics/statistics_screen.dart';
+
+Widget _host(Widget child) => ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(body: child),
+      ),
+    );
+
+void main() {
+  final size = const Size(430, 1400);
+
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+  });
+
+  Future<void> pumpStats(WidgetTester tester) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_host(const StatisticsScreen()));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Tapping an income-vs-spending bar shows a tooltip with values',
+      (tester) async {
+    await pumpStats(tester);
+
+    expect(find.byKey(const Key('monthFlowTooltip')), findsNothing);
+
+    // Tap the last (current) month's column.
+    await tester.tap(find.byKey(const Key('statsMonthBar5')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('monthFlowTooltip')), findsOneWidget);
+    // The tooltip carries a net line and, for a non-first bar, a change-vs-
+    // previous-month line ("… vs <previous month abbreviation>").
+    expect(find.textContaining('Net '), findsOneWidget);
+    const abbr = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final now = DateTime.now();
+    final prevLabel = abbr[DateTime(now.year, now.month - 1).month - 1];
+    expect(find.textContaining('vs $prevLabel'), findsOneWidget);
+    // The tooltip's own income/spending rows (trailing space distinguishes
+    // them from the legend and the section header).
+    expect(find.text('Income '), findsOneWidget);
+    expect(find.text('Spending '), findsOneWidget);
+
+    // Tapping the same column again dismisses the tooltip.
+    await tester.tap(find.byKey(const Key('statsMonthBar5')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('monthFlowTooltip')), findsNothing);
+  });
+
+  testWidgets('Tapping another bar moves the highlight and tooltip',
+      (tester) async {
+    await pumpStats(tester);
+
+    await tester.tap(find.byKey(const Key('statsMonthBar4')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('monthFlowTooltip')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('statsMonthBar2')));
+    await tester.pumpAndSettle();
+    // Still exactly one tooltip, now for the newly selected bar.
+    expect(find.byKey(const Key('monthFlowTooltip')), findsOneWidget);
+  });
+
+  testWidgets('Tapping the net-worth chart shows a month tooltip; drag scrubs',
+      (tester) async {
+    await pumpStats(tester);
+
+    expect(find.byKey(const Key('netWorthTooltip')), findsNothing);
+
+    final chart = find.byKey(const Key('statsNetWorthChart'));
+    expect(chart, findsOneWidget);
+    final rect = tester.getRect(chart);
+
+    // Tap near the right edge → selects the latest month, whose value is the
+    // current net worth of the sample fixture (₹8,09,500, also in the hero).
+    await tester.tapAt(Offset(rect.right - 2, rect.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('netWorthTooltip')), findsOneWidget);
+    expect(find.text('₹8,09,500'), findsNWidgets(2));
+
+    // Scrub to the left edge → tooltip follows to the earliest month and stays
+    // visible after the drag ends.
+    await tester.dragFrom(
+        Offset(rect.right - 2, rect.center.dy), Offset(-(rect.width - 4), 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('netWorthTooltip')), findsOneWidget);
+
+    // Tapping the selected point again dismisses.
+    await tester.tapAt(Offset(rect.left + 2, rect.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('netWorthTooltip')), findsNothing);
+  });
+}

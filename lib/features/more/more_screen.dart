@@ -8,6 +8,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/app_settings.dart';
+import '../../data/firestore/firebase_providers.dart';
 import '../../data/notification_planner.dart';
 import '../../data/notification_service.dart';
 import '../../data/providers.dart';
@@ -57,6 +58,15 @@ class MoreScreen extends ConsumerWidget {
     final notificationsOn = ref.watch(notificationsEnabledProvider);
     final lockStatus = ref.watch(appLockStatusProvider).valueOrNull ?? '…';
     final info = ref.watch(packageInfoProvider).valueOrNull;
+
+    // Identity status (watches userChanges so linking updates instantly).
+    final user = ref.watch(currentUserProvider).valueOrNull;
+    final linked = user != null && !user.isAnonymous;
+    final linkedEmail = user?.email ??
+        user?.providerData
+            .map((p) => p.email)
+            .where((e) => e != null && e.isNotEmpty)
+            .firstOrNull;
 
     final activeRecurring =
         repo.recurringRules.where((r) => r.state == RecurringState.enabled).length;
@@ -108,6 +118,17 @@ class MoreScreen extends ConsumerWidget {
     }
 
     final groups = <(String, List<_Row>)>[
+      (
+        'Account',
+        [
+          _Row(linked ? 'Backup & sync' : 'Back up your ledger',
+              value: linked ? (linkedEmail ?? 'Linked') : 'Not backed up',
+              sub: linked
+                  ? 'Your data is tied to your signed-in account'
+                  : 'Link Google or email so your data survives this device',
+              onTap: () => context.push('/account')),
+        ],
+      ),
       (
         'Ledger',
         [
@@ -210,33 +231,82 @@ class MoreScreen extends ConsumerWidget {
             ],
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppColors.amberTintBg,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.info_outline, size: 16, color: AppColors.amber),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Your ledger is tied to this device\'s anonymous identity. '
-                        'Until sign-in linking ships, losing or resetting the device means losing this data.',
-                        style: AppType.sans(11.5, height: 1.5, color: AppColors.amberText),
+              child: linked
+                  ? Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.greenTintBg,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.check_circle_outline,
+                              size: 16, color: AppColors.green),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Your ledger is backed up to '
+                              '${linkedEmail ?? 'your signed-in account'}. '
+                              'Sign in with the same account on any device to restore it.',
+                              style: AppType.sans(11.5,
+                                  height: 1.5, color: AppColors.greenTintFg),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => context.push('/account'),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.amberTintBg,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.info_outline,
+                                    size: 16, color: AppColors.amber),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Your ledger is tied to this device\'s anonymous '
+                                    'identity. Losing or resetting the device means '
+                                    'losing this data.',
+                                    style: AppType.sans(11.5,
+                                        height: 1.5, color: AppColors.amberText),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 26),
+                              child: Text(
+                                'Back up your ledger →',
+                                style: AppType.sans(11.5,
+                                    weight: FontWeight.w600,
+                                    color: AppColors.amber),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
-                ),
-              ),
             ),
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.fromLTRB(Insets.xl, 2, Insets.xl, 8),
               child: Text(
-                '$version · data lives under a private, device-bound identity.',
+                linked
+                    ? '$version · data synced to your signed-in account.'
+                    : '$version · data lives under a private, device-bound identity.',
                 textAlign: TextAlign.center,
                 style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
               ),

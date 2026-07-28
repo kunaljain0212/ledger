@@ -6,6 +6,7 @@ import '../features/accounts/balance_update_screen.dart';
 import '../features/accounts/edit_account_screen.dart';
 import '../features/app_lock/app_lock_settings_screen.dart';
 import '../features/app_lock/set_pin_screen.dart';
+import '../features/auth/account_screen.dart';
 import '../features/credit_cards/card_detail_screen.dart';
 import '../features/credit_cards/statement_detail_screen.dart';
 import '../features/credit_cards/statements_screen.dart';
@@ -39,6 +40,10 @@ GoRouter buildRouter() {
     initialLocation: _startOverride,
     routes: [
       GoRoute(path: '/', builder: (context, state) => const AppShell()),
+      GoRoute(
+        path: '/account',
+        builder: (context, state) => const AccountScreen(),
+      ),
       GoRoute(
         path: '/app-lock',
         builder: (context, state) => const AppLockSettingsScreen(),

@@ -40,9 +40,27 @@ final authStateProvider = StreamProvider<User?>((ref) {
   return ref.watch(authServiceProvider).authStateChanges();
 });
 
+/// Like [authStateProvider] but also fires on profile changes — notably when
+/// an anonymous user *links* a permanent provider (same uid, new providerData).
+/// UI that shows identity status (More, Account) should watch this one.
+final currentUserProvider = StreamProvider<User?>((ref) {
+  if (!FirebaseBootstrap.isInitialized) return const Stream.empty();
+  return ref.watch(authServiceProvider).userChanges();
+});
+
+/// The signed-in uid (null when signed out). Selected out of the auth stream so
+/// dependants rebuild only when the *uid* actually changes (sign-out → new
+/// anonymous uid, or switching to an existing account) — linking a provider
+/// keeps the uid and must not tear down live Firestore streams.
+final authUidProvider = Provider<String?>((ref) {
+  return ref.watch(authStateProvider.select((a) => a.valueOrNull?.uid));
+});
+
 /// Firestore path helper bound to the signed-in uid (null if not signed in).
+/// Watches [authUidProvider], so every downstream writer/stream re-binds to the
+/// new `users/{uid}` path whenever the identity changes.
 final firestoreRefsProvider = Provider<FirestoreRefs?>((ref) {
-  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  final uid = ref.watch(authUidProvider);
   if (uid == null) return null;
   return FirestoreRefs(ref.watch(firestoreProvider), uid);
 });
