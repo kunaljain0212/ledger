@@ -32,12 +32,18 @@ enum TransactionKind {
   income,
   transfer,
   refund,
-  adjustment;
+  adjustment,
 
-  /// Transfers and balance adjustments are excluded from income/spending
-  /// analytics.
+  /// A real-world payment that reduces a shared-expense balance. Transfer-class
+  /// for statistics: never income, never expense (PRD INV-1 / SETTLE-001).
+  settlement;
+
+  /// Transfers, balance adjustments, and settlements are excluded from
+  /// income/spending analytics.
   bool get countsInAnalytics =>
-      this != TransactionKind.transfer && this != TransactionKind.adjustment;
+      this != TransactionKind.transfer &&
+      this != TransactionKind.adjustment &&
+      this != TransactionKind.settlement;
 
   String get label => switch (this) {
         TransactionKind.expense => 'Expense',
@@ -45,6 +51,7 @@ enum TransactionKind {
         TransactionKind.transfer => 'Transfer',
         TransactionKind.refund => 'Refund',
         TransactionKind.adjustment => 'Balance adjustment',
+        TransactionKind.settlement => 'Settlement',
       };
 
   /// Glyph used in transaction row badges (matches the design's `kindStyle`).
@@ -54,6 +61,7 @@ enum TransactionKind {
         TransactionKind.transfer => '⇄',
         TransactionKind.refund => '↩',
         TransactionKind.adjustment => '=',
+        TransactionKind.settlement => '↔',
       };
 }
 

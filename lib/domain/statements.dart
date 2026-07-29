@@ -74,6 +74,7 @@ int statementChargeDelta(LedgerTransaction t, String cardAccountId) {
     case TransactionKind.transfer:
     case TransactionKind.income:
     case TransactionKind.adjustment:
+    case TransactionKind.settlement:
       return 0;
   }
 }

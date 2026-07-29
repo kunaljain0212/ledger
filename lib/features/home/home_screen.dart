@@ -7,9 +7,11 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/money/money.dart';
 import '../../core/money/money_formatter.dart';
+import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
+import '../../domain/shared/balance_math.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/recurring_rule.dart';
 import '../transactions/add_transaction_screen.dart';
@@ -80,6 +82,7 @@ class HomeScreen extends ConsumerWidget {
           const _QuickActions(),
           const SizedBox(height: Insets.section),
           _ThisMonth(summary: summary, hidden: hidden, onStats: onOpenStats),
+          const _FriendsCard(),
           const SizedBox(height: Insets.section),
           _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
           if (_upcoming(repo).isNotEmpty) ...[
@@ -710,8 +713,12 @@ class _Recent extends StatelessWidget {
                 transactions[i],
                 hidden: hidden,
                 onTap: () => context.push('/txn/${transactions[i].id}'),
-                meta:
-                    '${repo.tagById(transactions[i].tagId)?.name ?? transactions[i].kind.label} · ${transactions[i].source?.label ?? transactions[i].destination?.label ?? ''}',
+                flag: transactions[i].sharedExpenseId != null &&
+                        transactions[i].kind == TransactionKind.expense
+                    ? 'Shared'
+                    : null,
+                meta: transactionMeta(
+                    transactions[i], repo.tagById(transactions[i].tagId)?.name),
                 divider: i < transactions.length - 1,
               ),
           ]),
@@ -719,4 +726,78 @@ class _Recent extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Compact Home summary of shared balances (PRD §13). Pulls the shared ledger;
+/// renders nothing until the user has an email + at least one friend, so it
+/// never adds noise for people who don't use the feature.
+class _FriendsCard extends ConsumerWidget {
+  const _FriendsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final me = ref.watch(sharedUserProvider);
+    if (me == null) return const SizedBox.shrink();
+    final ledger = ref.watch(sharedLedgerProvider).valueOrNull;
+    if (ledger == null || ledger.connections.isEmpty) return const SizedBox.shrink();
+
+    var owed = 0, owe = 0, review = 0;
+    for (final c in ledger.connections) {
+      final bals = friendBalances(
+        myUid: me.uid,
+        friendUid: c.otherUid(me.uid),
+        expenses: ledger.expenses,
+        settlements: ledger.settlements,
+      );
+      for (final b in bals) {
+        if (b.currency != 'INR') continue;
+        if (b.netMinor > 0) owed += b.netMinor;
+        if (b.netMinor < 0) owe += -b.netMinor;
+        if (b.disputedMinor != 0) review++;
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: Insets.section, left: Insets.xl, right: Insets.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionHeader('Friends',
+            trailing: 'Open →', onTrailingTap: () => context.push('/friends')),
+        InkWell(
+          onTap: () => context.push('/friends'),
+          borderRadius: BorderRadius.circular(Radii.card),
+          child: SurfaceCard(
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              _col('Owed to you', Money(owed), AppColors.green),
+              Container(width: 1, height: 34, color: AppColors.hairline),
+              _col('You owe', Money(owe), AppColors.amber),
+              if (review > 0) ...[
+                Container(width: 1, height: 34, color: AppColors.hairline),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: Text('$review need review',
+                        style: AppType.sans(12, color: AppColors.amberText)),
+                  ),
+                ),
+              ],
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _col(String label, Money m, Color color) => Expanded(
+        child: Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label,
+                style: AppType.sans(11, color: AppColors.textSecondary, weight: FontWeight.w500)),
+            const SizedBox(height: 5),
+            Text(MoneyFormatter.magnitude(m),
+                style: AppType.sans(16, weight: FontWeight.w600, color: color, numeric: true)),
+          ]),
+        ),
+      );
 }

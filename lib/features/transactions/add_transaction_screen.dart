@@ -93,6 +93,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         case TransactionKind.income:
         case TransactionKind.refund:
         case TransactionKind.adjustment:
+        case TransactionKind.settlement:
           // Money lives in `destination` for these kinds; the single picker
           // shows the target account.
           _sourceSubId = seed.destination?.subAccountId;

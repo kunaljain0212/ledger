@@ -20,7 +20,51 @@ service cloud.firestore {
     return v is int && v > -100000000000 && v < 100000000000;
   }
 
+  function isMember() {
+    return signedIn() && request.auth.uid in resource.data.memberUids;
+  }
+  function willBeMember() {
+    return signedIn() && request.auth.uid in request.resource.data.memberUids;
+  }
+
   match /databases/{database}/documents {
+
+    // ── Shared expenses (Release 2) ──────────────────────────────────────────
+    // Top-level, participant-scoped. A document is accessible to the uids in its
+    // `memberUids`. No Cloud Functions on the Spark plan, so clients write
+    // directly; membership is the trust gate (field-level rules are a
+    // fast-follow).
+
+    // Invitations: sender owns creation; sender or the addressed email can read
+    // and update status. Enumeration-proofing is deferred (PRD privacy parked).
+    match /invitations/{invitationId} {
+      allow create: if signedIn()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toEmailLower is string;
+      allow read, update, delete: if signedIn()
+        && (resource.data.fromUid == request.auth.uid
+            || resource.data.toEmailLower == request.auth.token.email);
+    }
+
+    match /connections/{connectionId} {
+      allow read, update, delete: if isMember();
+      allow create: if willBeMember();
+    }
+
+    match /sharedExpenses/{expenseId} {
+      allow read, update, delete: if isMember();
+      allow create: if willBeMember()
+        && request.resource.data.creatorId == request.auth.uid
+        && validMinor(request.resource.data.totalMinor);
+    }
+
+    match /settlements/{settlementId} {
+      allow read, update, delete: if isMember();
+      allow create: if willBeMember()
+        && validMinor(request.resource.data.amountMinor)
+        && (request.resource.data.fromUid == request.auth.uid
+            || request.resource.data.toUid == request.auth.uid);
+    }
 
     match /users/{uid} {
       allow read: if isOwner(uid);
@@ -49,7 +93,7 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
           && request.resource.data.kind in
-             ['expense','income','transfer','refund','adjustment']
+             ['expense','income','transfer','refund','adjustment','settlement']
           && validMinor(request.resource.data.amountMinor)
           && request.resource.data.amountMinor >= 0
           && request.resource.data.title is string;

@@ -135,6 +135,9 @@ class MoreScreen extends ConsumerWidget {
           _Row('Recurring transactions',
               value: '$activeRecurring active', onTap: () => context.push('/recurring')),
           _Row('Tags', value: '${repo.tags.length}', onTap: () => context.push('/tags')),
+          _Row('Friends',
+              sub: 'Split expenses and settle up',
+              onTap: () => context.push('/friends')),
         ],
       ),
       (

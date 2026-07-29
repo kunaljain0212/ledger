@@ -25,4 +25,16 @@ class FirestoreRefs {
 
   CollectionReference<Map<String, dynamic>> subAccounts(String accountId) =>
       accounts.doc(accountId).collection('subAccounts');
+
+  // ── Shared expenses (Release 2) ────────────────────────────────────────────
+  // Top-level collections shared between participants, scoped in Security Rules
+  // by `memberUids` (not by owning uid). Both sides read and write directly.
+  CollectionReference<Map<String, dynamic>> get invitations =>
+      _db.collection('invitations');
+  CollectionReference<Map<String, dynamic>> get connections =>
+      _db.collection('connections');
+  CollectionReference<Map<String, dynamic>> get sharedExpenses =>
+      _db.collection('sharedExpenses');
+  CollectionReference<Map<String, dynamic>> get settlements =>
+      _db.collection('settlements');
 }

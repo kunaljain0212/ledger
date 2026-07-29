@@ -10,6 +10,9 @@ import '../features/auth/account_screen.dart';
 import '../features/credit_cards/card_detail_screen.dart';
 import '../features/credit_cards/statement_detail_screen.dart';
 import '../features/credit_cards/statements_screen.dart';
+import '../features/friends/add_shared_expense_screen.dart';
+import '../features/friends/friend_detail_screen.dart';
+import '../features/friends/friends_screen.dart';
 import '../features/more/edge_cases_screen.dart';
 import '../features/more/more_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
@@ -121,6 +124,17 @@ GoRouter buildRouter() {
       ),
       GoRoute(path: '/tags', builder: (context, state) => const TagsScreen()),
       GoRoute(path: '/more', builder: (context, state) => const MoreScreen()),
+      GoRoute(path: '/friends', builder: (context, state) => const FriendsScreen()),
+      GoRoute(
+        path: '/friends/:id',
+        builder: (context, state) =>
+            FriendDetailScreen(connectionId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/friends/:id/add-expense',
+        builder: (context, state) =>
+            AddSharedExpenseScreen(connectionId: state.pathParameters['id']!),
+      ),
       GoRoute(path: '/states', builder: (context, state) => const EdgeCasesScreen()),
       GoRoute(
         path: '/onboarding',

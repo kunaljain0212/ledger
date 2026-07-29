@@ -172,6 +172,7 @@ class RecurringCatchupService {
       case TransactionKind.transfer:
         return ok(rule.source) && ok(rule.destination);
       case TransactionKind.adjustment:
+      case TransactionKind.settlement:
         return ok(rule.destination);
     }
   }

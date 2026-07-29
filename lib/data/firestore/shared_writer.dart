@@ -1,0 +1,312 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../domain/enums.dart';
+import '../../domain/models/ledger_transaction.dart';
+import '../../domain/shared/shared_models.dart';
+import '../../domain/shared/split_math.dart';
+import 'firestore_refs.dart';
+import 'transaction_writer.dart';
+
+/// The signed-in user's shared-expenses identity. Requires a real email, so
+/// anonymous users must link an account before using Friends.
+class SharedUser {
+  const SharedUser({required this.uid, required this.name, required this.email});
+  final String uid;
+  final String name;
+  final String email;
+  String get emailLower => email.trim().toLowerCase();
+}
+
+/// All cross-user mutations for shared expenses. Writes directly to the
+/// top-level shared collections (no Cloud Functions on the Spark plan) plus the
+/// acting user's own ledger for the account-side cash movement. Ledger entries
+/// use deterministic ids so a retry never double-applies a balance effect
+/// (the [TransactionWriter] create/delete are already idempotent).
+class SharedWriter {
+  SharedWriter(this.refs, this.me, this._txns);
+  final FirestoreRefs refs;
+  final SharedUser me;
+  final TransactionWriter _txns;
+
+  // ── Invitations & connections ──────────────────────────────────────────────
+
+  Future<void> sendInvitation(String toEmail) async {
+    final lower = toEmail.trim().toLowerCase();
+    if (lower.isEmpty || !lower.contains('@')) {
+      throw ArgumentError('Enter a valid email address');
+    }
+    if (lower == me.emailLower) {
+      throw ArgumentError("You can't invite yourself");
+    }
+    await refs.invitations.add({
+      ...Invitation(
+        id: '',
+        fromUid: me.uid,
+        fromName: me.name,
+        fromEmail: me.email,
+        toEmailLower: lower,
+        status: InvitationStatus.pending,
+      ).toMap(),
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> revokeInvitation(String invitationId) =>
+      refs.invitations.doc(invitationId).delete();
+
+  Future<void> declineInvitation(String invitationId) => refs.invitations
+      .doc(invitationId)
+      .update({'status': InvitationStatus.declined.name});
+
+  /// Accepts an invitation: forms the (deterministic-id) connection with both
+  /// sides' profiles and marks the invitation accepted, in one batch.
+  Future<void> acceptInvitation(Invitation inv) async {
+    final connId = connectionIdFor(me.uid, inv.fromUid);
+    final conn = Connection(
+      id: connId,
+      memberUids: [me.uid, inv.fromUid],
+      profiles: {
+        me.uid: (name: me.name, email: me.email),
+        inv.fromUid: (name: inv.fromName, email: inv.fromEmail),
+      },
+      state: ConnectionState.active,
+    );
+    final batch = refs.connections.firestore.batch();
+    batch.set(
+      refs.connections.doc(connId),
+      {...conn.toMap(), 'createdAt': FieldValue.serverTimestamp()},
+      SetOptions(merge: true),
+    );
+    batch.update(
+        refs.invitations.doc(inv.id), {'status': InvitationStatus.accepted.name});
+    await batch.commit();
+  }
+
+  // ── Shared expenses ─────────────────────────────────────────────────────────
+
+  /// Creates a shared expense and the payer's account entry. The account moved
+  /// by the full [totalMinor]; analytics count only [me]'s own share.
+  Future<SharedExpense> createSharedExpense({
+    required Connection connection,
+    required String title,
+    required String currency,
+    required int totalMinor,
+    required DateTime date,
+    required SplitMethod method,
+    required List<ParticipantShare> shares,
+    required AccountRef payerAccount,
+    String? tagId,
+  }) async {
+    final id = refs.sharedExpenses.doc().id;
+    final expense = SharedExpense(
+      id: id,
+      connectionId: connection.id,
+      memberUids: connection.memberUids,
+      creatorId: me.uid,
+      title: title,
+      currency: currency,
+      totalMinor: totalMinor,
+      date: date,
+      splitMethod: method,
+      shares: shares,
+      payerAccountLabel: payerAccount.label,
+      tagId: tagId,
+    );
+    await refs.sharedExpenses.doc(id).set({
+      ...expense.toMap(),
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    // Payer's real cash movement, tagged to the shared expense so analytics
+    // attribute only the payer's share.
+    await _txns.create(LedgerTransaction(
+      id: 't_se_$id',
+      kind: TransactionKind.expense,
+      title: title,
+      amountMinor: totalMinor,
+      currency: currency,
+      date: date,
+      source: payerAccount,
+      tagId: tagId,
+      sharedExpenseId: id,
+      personalShareMinor: expense.payerShareMinor(),
+      creationSource: CreationSource.system,
+    ));
+    return expense;
+  }
+
+  /// Sets the current user's own share to disputed (or back to confirmed).
+  /// Only the affected participant may call this (CONSENT-002).
+  Future<void> setShareDispute(SharedExpense e,
+      {required bool disputed, String? note}) async {
+    final updated = [
+      for (final s in e.shares)
+        if (s.uid == me.uid)
+          s.copyWith(
+            state: disputed ? ShareState.disputed : ShareState.confirmed,
+            disputeNote: disputed ? note : null,
+          )
+        else
+          s,
+    ];
+    await refs.sharedExpenses.doc(e.id).update({
+      'shares': [for (final s in updated) s.toMap()],
+    });
+  }
+
+  /// Creator cancels a shared expense (pre-settlement) and reverses their
+  /// account entry. History is retained (state → cancelled).
+  Future<void> cancelSharedExpense(SharedExpense e) async {
+    await refs.sharedExpenses
+        .doc(e.id)
+        .update({'state': SharedExpenseState.cancelled.name});
+    await _txns.delete(LedgerTransaction(
+      id: 't_se_${e.id}',
+      kind: TransactionKind.expense,
+      title: e.title,
+      amountMinor: e.totalMinor,
+      currency: e.currency,
+      date: e.date,
+    ));
+  }
+
+  // ── Settlements ──────────────────────────────────────────────────────────────
+
+  /// Records a settlement in `pending`. The initiator's chosen account (if any)
+  /// is stored on the doc; no ledger entry is written until the settlement is
+  /// confirmed, and each user only ever writes their *own* ledger (see
+  /// [reconcileMyLedger]) — clients cannot write to another user's ledger.
+  Future<void> recordSettlement({
+    required Connection connection,
+    required String fromUid,
+    required String toUid,
+    required int amountMinor,
+    required String currency,
+    required SettlementMethod method,
+    String? note,
+    AccountRef? myAccount,
+  }) async {
+    final id = refs.settlements.doc().id;
+    final iAmDebtor = me.uid == fromUid;
+    final s = Settlement(
+      id: id,
+      connectionId: connection.id,
+      memberUids: connection.memberUids,
+      fromUid: fromUid,
+      toUid: toUid,
+      initiatorUid: me.uid,
+      amountMinor: amountMinor,
+      currency: currency,
+      method: method,
+      state: SettlementState.pending,
+      note: note,
+      fromAccount: iAmDebtor ? myAccount : null,
+      toAccount: iAmDebtor ? null : myAccount,
+    );
+    await refs.settlements.doc(id).set({
+      ...s.toMap(),
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Counterparty confirms a pending settlement: records their own chosen
+  /// account and flips state to confirmed. Allocations/balance are derived, so
+  /// nothing else is written server-side (SETTLE-002/003).
+  Future<void> confirmSettlement(Settlement s,
+      {SettlementMethod? method, AccountRef? myAccount}) async {
+    final iAmDebtor = me.uid == s.fromUid;
+    await refs.settlements.doc(s.id).update({
+      'state': SettlementState.confirmed.name,
+      if (iAmDebtor && myAccount != null) 'fromAccount': myAccount.toMap(),
+      if (!iAmDebtor && myAccount != null) 'toAccount': myAccount.toMap(),
+    });
+  }
+
+  /// Counterparty rejects a pending settlement. No ledger entry was ever
+  /// written (entries only appear on confirm), so there is nothing to void.
+  Future<void> rejectSettlement(Settlement s) => refs.settlements
+      .doc(s.id)
+      .update({'state': SettlementState.rejected.name});
+
+  /// Writes the current user's own settlement ledger entries for every
+  /// confirmed settlement where they chose a real account and the entry does
+  /// not yet exist. Idempotent (deterministic id + [TransactionWriter]'s
+  /// existence guard), so it is safe to run on every pull. This stands in for a
+  /// Cloud Function: each device reconciles its own ledger to the shared log.
+  Future<void> reconcileMyLedger(Iterable<Settlement> settlements) async {
+    for (final s in settlements) {
+      if (!s.isConfirmed) continue;
+      final iAmDebtor = me.uid == s.fromUid;
+      final account = iAmDebtor ? s.fromAccount : s.toAccount;
+      if (!(me.uid == s.fromUid || me.uid == s.toUid) || account == null) {
+        continue;
+      }
+      await _txns.create(LedgerTransaction(
+        id: 't_settle_${s.id}_${me.uid}',
+        kind: TransactionKind.settlement,
+        title: 'Settlement',
+        amountMinor: s.amountMinor,
+        currency: s.currency,
+        date: s.createdAt ?? DateTime.now(),
+        // Debtor's cash leaves (source); creditor's cash arrives (destination).
+        source: iAmDebtor ? account : null,
+        destination: iAmDebtor ? null : account,
+        sharedExpenseId: s.id,
+        creationSource: CreationSource.system,
+      ));
+    }
+  }
+
+  /// Books each non-payer participant's own share as an account-less spend
+  /// entry, dated to the expense (PRD §9.1): the friend's dinner share counts
+  /// in *their* analytics at creation, independent of any later settlement
+  /// (which is a transfer, excluded from spend). The payer's own share is
+  /// already booked inline by [createSharedExpense], so the payer is skipped.
+  ///
+  /// Same idempotent deterministic-id + reconcile pattern as [reconcileMyLedger]:
+  /// the entry exists only while my share is confirmed and the expense is
+  /// active, and is removed when I dispute, or the creator cancels/edits it
+  /// away. Safe to run on every pull.
+  Future<void> reconcileMyShares(Iterable<SharedExpense> expenses) async {
+    for (final e in expenses) {
+      final doc = refs.transactions.doc('t_se_share_${e.id}_${me.uid}');
+      final share = e.shareFor(me.uid);
+      final owed = me.uid != e.creatorId &&
+          e.isActive &&
+          share != null &&
+          share.isConfirmed &&
+          share.amountMinor > 0;
+      // Written directly (not via [TransactionWriter]) because the participant's
+      // share moves no cash — it has no account, so there is no balance effect to
+      // apply. `merge` makes it idempotent and, crucially, resurrects the entry
+      // after a dispute→withdraw (a tombstoned doc TransactionWriter.create would
+      // refuse to recreate).
+      if (owed) {
+        await doc.set({
+          ...LedgerTransaction(
+            id: doc.id,
+            kind: TransactionKind.expense,
+            title: e.title,
+            amountMinor: share.amountMinor,
+            currency: e.currency,
+            date: e.date,
+            sharedExpenseId: e.id,
+            // Inherits the creator's tag as a default category; per-participant
+            // *private* tag editing (PRD rule 10) is a follow-up.
+            tagId: e.tagId,
+            creationSource: CreationSource.system,
+          ).toMap(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } else {
+        // Not owed (I'm the payer, share disputed, expense cancelled, or amount
+        // recomputed to 0): tombstone only an entry a prior pull actually wrote,
+        // never create an empty doc.
+        final snap = await doc.get();
+        if (snap.exists && snap.data()?['deleted'] != true) {
+          await doc.update(
+              {'deleted': true, 'updatedAt': FieldValue.serverTimestamp()});
+        }
+      }
+    }
+  }
+}

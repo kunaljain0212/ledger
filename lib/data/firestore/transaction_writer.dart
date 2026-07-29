@@ -242,6 +242,13 @@ class TransactionWriter {
         return {if (txn.destination != null) txn.destination!: amt};
       case TransactionKind.adjustment:
         return {if (txn.destination != null) txn.destination!: amt};
+      case TransactionKind.settlement:
+        // One-sided real cash movement to/from an external person: debtor
+        // side has a source (−amt), creditor side has a destination (+amt).
+        return {
+          if (txn.source != null) txn.source!: -amt,
+          if (txn.destination != null) txn.destination!: amt,
+        };
     }
   }
 
@@ -251,7 +258,12 @@ class TransactionWriter {
     }
     switch (txn.kind) {
       case TransactionKind.expense:
-        if (txn.source == null) throw ArgumentError('expense requires a source');
+        // A shared-expense participant's own share is an account-less spend
+        // record (no cash moved on their side); only a personal expense needs
+        // a source account.
+        if (txn.source == null && txn.sharedExpenseId == null) {
+          throw ArgumentError('expense requires a source');
+        }
       case TransactionKind.income:
         if (txn.destination == null) {
           throw ArgumentError('income requires a destination');
@@ -266,6 +278,10 @@ class TransactionWriter {
       case TransactionKind.refund:
         if (txn.destination == null) {
           throw ArgumentError('refund requires a destination');
+        }
+      case TransactionKind.settlement:
+        if (txn.source == null && txn.destination == null) {
+          throw ArgumentError('settlement requires a source or destination');
         }
       case TransactionKind.adjustment:
         break;

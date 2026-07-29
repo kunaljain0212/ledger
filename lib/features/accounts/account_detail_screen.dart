@@ -49,8 +49,9 @@ class AccountDetailScreen extends ConsumerWidget {
     final txns = accountTxns.take(4).toList();
     final isInvestment = account.type == AccountType.investment;
 
-    // Real in/out for the current month (transfers tracked separately so they
-    // are not misread as spending).
+    // Spend in/out for the current month. Transfers and settlements move cash
+    // but are not spending, so they are excluded from in/out (transfers still
+    // tracked separately below). Shared expenses count only my share.
     final now = DateTime.now();
     var inMinor = 0, outMinor = 0, transferOut = 0;
     for (final t in accountTxns) {
@@ -62,13 +63,14 @@ class AccountDetailScreen extends ConsumerWidget {
         case TransactionKind.refund:
           if (dst) inMinor += t.amountMinor;
         case TransactionKind.expense:
-          if (src) outMinor += t.amountMinor;
+          if (src) outMinor += t.analyticsMinor;
         case TransactionKind.transfer:
           if (dst) inMinor += t.amountMinor;
           if (src) {
             outMinor += t.amountMinor;
             transferOut += t.amountMinor;
           }
+        case TransactionKind.settlement:
         case TransactionKind.adjustment:
           break;
       }

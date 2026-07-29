@@ -199,7 +199,7 @@ class NetWorthSummary {
         case TransactionKind.income:
           income += t.amountMinor;
         case TransactionKind.expense:
-          spending += t.amountMinor;
+          spending += t.analyticsMinor; // own share for shared expenses
         case TransactionKind.refund:
           spending -= t.amountMinor; // refunds reduce spending
         default:
@@ -286,8 +286,8 @@ class Statistics {
     final byTag = <String, int>{};
     for (final t in inMonth) {
       if (t.kind == TransactionKind.expense) {
-        byTag.update(t.tagId ?? '_uncat', (v) => v + t.amountMinor,
-            ifAbsent: () => t.amountMinor);
+        byTag.update(t.tagId ?? '_uncat', (v) => v + t.analyticsMinor,
+            ifAbsent: () => t.analyticsMinor);
       } else if (t.kind == TransactionKind.refund) {
         byTag.update(t.tagId ?? '_uncat', (v) => v - t.amountMinor,
             ifAbsent: () => -t.amountMinor);
@@ -323,15 +323,15 @@ class Statistics {
       for (final t in repo.transactions) {
         if (t.date.year != m.year || t.date.month != m.month) continue;
         if (t.kind == TransactionKind.income) inc += t.amountMinor;
-        if (t.kind == TransactionKind.expense) spd += t.amountMinor;
+        if (t.kind == TransactionKind.expense) spd += t.analyticsMinor;
         if (t.kind == TransactionKind.refund) spd -= t.amountMinor;
       }
       months.add(MonthFlow(abbr[m.month - 1], inc, spd));
     }
 
-    // Largest expenses this month.
+    // Largest expenses this month (by my share for shared expenses).
     final largest = inMonth.where((t) => t.kind == TransactionKind.expense).toList()
-      ..sort((a, b) => b.amountMinor.compareTo(a.amountMinor));
+      ..sort((a, b) => b.analyticsMinor.compareTo(a.analyticsMinor));
 
     // Average daily spend over the distinct recorded days in the window.
     final days = inMonth.map((t) => '${t.date.year}-${t.date.month}-${t.date.day}').toSet();

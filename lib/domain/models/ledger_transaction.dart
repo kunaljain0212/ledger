@@ -69,6 +69,8 @@ class LedgerTransaction {
     this.tagId,
     this.recurringRuleId,
     this.statementId,
+    this.sharedExpenseId,
+    this.personalShareMinor,
     this.creationSource = CreationSource.manual,
     this.createdAt,
     this.updatedAt,
@@ -94,6 +96,15 @@ class LedgerTransaction {
   final String? tagId;
   final String? recurringRuleId;
   final String? statementId;
+
+  /// Links this account entry to a shared expense (payer side) or a settlement.
+  final String? sharedExpenseId;
+
+  /// The creator/payer's own share of a shared expense. When set, analytics
+  /// count this instead of [amountMinor] so the payer's spending reflects only
+  /// their share, while the account still moved by the full amount (PRD §9.1).
+  final int? personalShareMinor;
+
   final CreationSource creationSource;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -103,13 +114,21 @@ class LedgerTransaction {
   Money get amount => Money(amountMinor, currency: currency);
 
   /// Signed amount as it appears in a flat activity list (expense negative).
+  /// A settlement is one-sided (source XOR destination), so its sign follows
+  /// the cash direction: incoming (creditor received) is positive, outgoing
+  /// (debtor paid) is negative.
   Money get signedAmount {
     final positive = kind == TransactionKind.income ||
-        kind == TransactionKind.refund;
+        kind == TransactionKind.refund ||
+        (kind == TransactionKind.settlement && destination != null);
     return Money(positive ? amountMinor : -amountMinor, currency: currency);
   }
 
   bool get countsInAnalytics => kind.countsInAnalytics;
+
+  /// Magnitude analytics should attribute to this entry: the payer's own share
+  /// when this is a shared expense, otherwise the full amount.
+  int get analyticsMinor => personalShareMinor ?? amountMinor;
 
   Map<String, dynamic> toMap() => {
         'kind': kind.name,
@@ -124,6 +143,8 @@ class LedgerTransaction {
         'tagId': tagId,
         'recurringRuleId': recurringRuleId,
         'statementId': statementId,
+        'sharedExpenseId': sharedExpenseId,
+        'personalShareMinor': personalShareMinor,
         'creationSource': creationSource.name,
         'deleted': deleted,
         'schemaVersion': schemaVersion,
@@ -150,6 +171,8 @@ class LedgerTransaction {
         tagId: m['tagId'] as String?,
         recurringRuleId: m['recurringRuleId'] as String?,
         statementId: m['statementId'] as String?,
+        sharedExpenseId: m['sharedExpenseId'] as String?,
+        personalShareMinor: (m['personalShareMinor'] as num?)?.toInt(),
         creationSource: CreationSource.values
             .byName((m['creationSource'] as String?) ?? 'manual'),
         deleted: m['deleted'] as bool? ?? false,

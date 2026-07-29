@@ -1,0 +1,111 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../domain/shared/shared_models.dart';
+import 'firebase_providers.dart';
+import 'shared_writer.dart';
+
+/// The signed-in user's shared-expenses identity, or null when the user has no
+/// email (anonymous, unlinked) — Friends requires a real email to invite and be
+/// invited. Watches [currentUserProvider] so it updates when an anonymous user
+/// links Google/email.
+final sharedUserProvider = Provider<SharedUser?>((ref) {
+  final user = ref.watch(currentUserProvider).valueOrNull;
+  final email = user?.email;
+  if (user == null || email == null || email.isEmpty) return null;
+  return SharedUser(
+    uid: user.uid,
+    name: (user.displayName?.trim().isNotEmpty ?? false)
+        ? user.displayName!.trim()
+        : email.split('@').first,
+    email: email,
+  );
+});
+
+/// Writer for all shared mutations (null until the user can use Friends).
+final sharedWriterProvider = Provider<SharedWriter?>((ref) {
+  final refs = ref.watch(firestoreRefsProvider);
+  final me = ref.watch(sharedUserProvider);
+  final txns = ref.watch(transactionWriterProvider);
+  if (refs == null || me == null || txns == null) return null;
+  return SharedWriter(refs, me, txns);
+});
+
+/// Everything the Friends area needs, in one snapshot. Fetched on demand
+/// (pull model — no push/notifications): landing on a Friends screen refreshes
+/// it via `ref.invalidate(sharedLedgerProvider)`.
+class SharedLedger {
+  const SharedLedger({
+    required this.connections,
+    required this.expenses,
+    required this.settlements,
+    required this.incomingInvites,
+    required this.sentInvites,
+  });
+
+  final List<Connection> connections;
+  final List<SharedExpense> expenses;
+  final List<Settlement> settlements;
+  final List<Invitation> incomingInvites;
+  final List<Invitation> sentInvites;
+
+  static const empty = SharedLedger(
+    connections: [],
+    expenses: [],
+    settlements: [],
+    incomingInvites: [],
+    sentInvites: [],
+  );
+
+  List<SharedExpense> expensesWith(String connectionId) =>
+      [for (final e in expenses) if (e.connectionId == connectionId) e];
+
+  List<Settlement> settlementsWith(String connectionId) =>
+      [for (final s in settlements) if (s.connectionId == connectionId) s];
+}
+
+/// Fetches the shared ledger for the signed-in user. `autoDispose` so it is
+/// re-fetched fresh whenever a Friends screen mounts and invalidates it.
+final sharedLedgerProvider =
+    FutureProvider.autoDispose<SharedLedger>((ref) async {
+  final refs = ref.watch(firestoreRefsProvider);
+  final me = ref.watch(sharedUserProvider);
+  if (refs == null || me == null) return SharedLedger.empty;
+
+  final results = await Future.wait([
+    refs.connections.where('memberUids', arrayContains: me.uid).get(),
+    refs.sharedExpenses.where('memberUids', arrayContains: me.uid).get(),
+    refs.settlements.where('memberUids', arrayContains: me.uid).get(),
+    refs.invitations
+        .where('toEmailLower', isEqualTo: me.emailLower)
+        .where('status', isEqualTo: InvitationStatus.pending.name)
+        .get(),
+    refs.invitations.where('fromUid', isEqualTo: me.uid).get(),
+  ]);
+
+  final ledger = SharedLedger(
+    connections: [
+      for (final d in results[0].docs) Connection.fromMap(d.id, d.data())
+    ]..removeWhere((c) => c.state == ConnectionState.removed),
+    expenses: [
+      for (final d in results[1].docs) SharedExpense.fromMap(d.id, d.data())
+    ],
+    settlements: [
+      for (final d in results[2].docs) Settlement.fromMap(d.id, d.data())
+    ],
+    incomingInvites: [
+      for (final d in results[3].docs) Invitation.fromMap(d.id, d.data())
+    ],
+    sentInvites: [
+      for (final d in results[4].docs) Invitation.fromMap(d.id, d.data())
+    ],
+  );
+
+  // Reconcile this device's own ledger to the shared log: write my settlement
+  // account entries for anything confirmed since the last pull. Idempotent.
+  final writer = ref.read(sharedWriterProvider);
+  if (writer != null) {
+    await writer.reconcileMyLedger(ledger.settlements);
+    await writer.reconcileMyShares(ledger.expenses);
+  }
+  return ledger;
+});

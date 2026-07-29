@@ -62,7 +62,7 @@ class TransactionsScreen extends ConsumerStatefulWidget {
 }
 
 class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
-  static const _filters = ['All', 'Expenses', 'Income', 'Transfers', 'Refunds'];
+  static const _filters = ['All', 'Expenses', 'Income', 'Transfers', 'Refunds', 'Settlements'];
   String _filter = 'All';
   bool _searching = false;
   String _query = '';
@@ -85,6 +85,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         'Income' => t.kind == TransactionKind.income,
         'Transfers' => t.kind == TransactionKind.transfer,
         'Refunds' => t.kind == TransactionKind.refund,
+        'Settlements' => t.kind == TransactionKind.settlement,
         _ => true,
       };
 
@@ -226,12 +227,14 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           .add(t);
     }
 
-    // Header in/out totals (analytics: exclude transfers & adjustments;
-    // refunds net against spending).
+    // Header in/out totals (analytics: exclude transfers, adjustments &
+    // settlements; shared expenses count only my share; refunds net against
+    // spending).
     var income = 0, spending = 0;
     for (final t in txns) {
+      if (!t.countsInAnalytics) continue;
       if (t.kind == TransactionKind.income) income += t.amountMinor;
-      if (t.kind == TransactionKind.expense) spending += t.amountMinor;
+      if (t.kind == TransactionKind.expense) spending += t.analyticsMinor;
       if (t.kind == TransactionKind.refund) spending -= t.amountMinor;
     }
 
@@ -331,8 +334,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                         hidden: hidden,
                         flag: _flagFor(entry.value[i]),
                         onTap: () => context.push('/txn/${entry.value[i].id}'),
-                        meta:
-                            '${repo.tagById(entry.value[i].tagId)?.name ?? entry.value[i].kind.label} · ${entry.value[i].source?.label ?? entry.value[i].destination?.label ?? ''}',
+                        meta: transactionMeta(
+                            entry.value[i], repo.tagById(entry.value[i].tagId)?.name),
                         divider: i < entry.value.length - 1,
                       ),
                   ]),
@@ -350,6 +353,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   String? _flagFor(LedgerTransaction t) {
     if (t.kind == TransactionKind.refund) return 'Refund';
     if (t.kind == TransactionKind.adjustment) return 'Not income';
+    if (t.sharedExpenseId != null && t.kind == TransactionKind.expense) {
+      return 'Shared';
+    }
     return null;
   }
 }
@@ -414,7 +420,7 @@ class _DayHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     var out = 0;
     for (final t in txns) {
-      if (t.kind == TransactionKind.expense) out += t.amountMinor;
+      if (t.kind == TransactionKind.expense) out += t.analyticsMinor;
     }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.baseline,

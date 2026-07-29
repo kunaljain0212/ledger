@@ -26,7 +26,19 @@ class KindStyle {
             AppColors.greenTintBg, AppColors.green, AppColors.green),
         TransactionKind.adjustment => KindStyle(
             AppColors.amberTintBg, AppColors.amber, AppColors.neutralFg),
+        TransactionKind.settlement => KindStyle(
+            AppColors.fillStrong, AppColors.neutralFg, AppColors.neutralFg),
       };
+}
+
+/// Row subtitle: `tag-or-kind · account`. A shared expense shows "Shared"
+/// in place of the account (the participant's own share has no account at all).
+String transactionMeta(LedgerTransaction t, String? tagName) {
+  final head = tagName ?? t.kind.label;
+  final tail = t.sharedExpenseId != null && t.kind == TransactionKind.expense
+      ? 'Shared'
+      : (t.source?.label ?? t.destination?.label);
+  return (tail == null || tail.isEmpty) ? head : '$head · $tail';
 }
 
 /// A single transaction row: kind glyph, title (+ optional flag), meta, amount.
@@ -112,7 +124,7 @@ class _FlagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final soft = label == 'Refund' || label == 'Not income';
+    final soft = label == 'Refund' || label == 'Not income' || label == 'Shared';
     return StatusChip(
       label,
       bg: soft ? AppColors.amberTintBg : AppColors.fill,

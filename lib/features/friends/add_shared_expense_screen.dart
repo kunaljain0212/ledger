@@ -1,0 +1,455 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
+import '../../core/theme/app_typography.dart';
+import '../../data/firestore/shared_providers.dart';
+import '../../data/firestore/shared_writer.dart';
+import '../../data/providers.dart';
+import '../../domain/models/ledger_transaction.dart';
+import '../../domain/shared/shared_models.dart';
+import '../../domain/shared/split_math.dart';
+import '../../widgets/common.dart';
+import 'friends_ui.dart';
+
+/// Split builder (PRD screens 10–11): one screen, segmented method control,
+/// rows recalc live, a persistent validator footer, and a visible rounding
+/// note. Payer (creator) is the current user; the remainder is assigned to
+/// their share (ROUND-RULE). R2 UI covers 1 friend; the math is N-safe.
+class AddSharedExpenseScreen extends ConsumerStatefulWidget {
+  const AddSharedExpenseScreen({super.key, required this.connectionId});
+  final String connectionId;
+
+  @override
+  ConsumerState<AddSharedExpenseScreen> createState() => _State();
+}
+
+class _State extends ConsumerState<AddSharedExpenseScreen> {
+  final _title = TextEditingController();
+  final _amount = TextEditingController();
+  final _exactMe = TextEditingController();
+  final _exactFriend = TextEditingController();
+  SplitMethod _method = SplitMethod.equal;
+  int _weightMe = 1;
+  int _weightFriend = 1;
+  bool _payerIncluded = true;
+  AccountRef? _account;
+  DateTime _date = DateTime.now();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amount.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_title, _amount, _exactMe, _exactFriend]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int get _totalMinor {
+    final v = double.tryParse(_amount.text.trim());
+    return v == null ? 0 : Money.fromMajor(v).minorUnits;
+  }
+
+  int _exact(TextEditingController c) {
+    final v = double.tryParse(c.text.trim());
+    return v == null ? 0 : Money.fromMajor(v).minorUnits;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = ref.watch(sharedUserProvider);
+    final ledger = ref.watch(sharedLedgerProvider).valueOrNull;
+    final repo = ref.watch(ledgerRepositoryProvider);
+    final conn = ledger?.connections
+        .where((c) => c.id == widget.connectionId)
+        .firstOrNull;
+
+    if (me == null || conn == null) {
+      return Scaffold(
+        backgroundColor: AppColors.canvas,
+        body: const Center(child: CircularProgressIndicator(color: AppColors.green)),
+      );
+    }
+    final friendUid = conn.otherUid(me.uid);
+    final friendName = conn.displayName(friendUid);
+
+    final participants = _participants(me.uid, friendUid);
+    final result = computeShares(
+      totalMinor: _totalMinor,
+      method: _method,
+      participants: participants,
+      payerId: me.uid,
+    );
+    final remaining = remainingFor(_totalMinor, participants);
+    final valid = _isValid(result, me.uid, remaining);
+
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _header(context, valid, () => _save(conn, me, friendUid, result)),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 40),
+                children: [
+                  _amountField(),
+                  const SizedBox(height: Insets.lg),
+                  _detailsCard(context, repo, friendName),
+                  const SizedBox(height: Insets.lg),
+                  _methodControl(),
+                  const SizedBox(height: Insets.md),
+                  _splitCard(me, friendUid, friendName, result),
+                ],
+              ),
+            ),
+            _validatorFooter(result, me.uid, remaining, valid),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<SplitParticipant> _participants(String meUid, String friendUid) {
+    final rows = <SplitParticipant>[];
+    if (_payerIncluded) {
+      rows.add(SplitParticipant(meUid,
+          weight: _weightMe, exactMinor: _exact(_exactMe)));
+    }
+    rows.add(SplitParticipant(friendUid,
+        weight: _weightFriend, exactMinor: _exact(_exactFriend)));
+    return rows;
+  }
+
+  bool _isValid(SplitResult r, String meUid, int remaining) {
+    if (_totalMinor <= 0) return false;
+    if (_account == null) return false;
+    if (_method == SplitMethod.exact && remaining != 0) return false;
+    if (zeroNonPayerShares(r, meUid).isNotEmpty) return false;
+    return true;
+  }
+
+  Widget _header(BuildContext context, bool valid, VoidCallback onSave) => Padding(
+        padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            GestureDetector(
+              onTap: () => context.pop(),
+              child: Text('Cancel',
+                  style: AppType.sans(14, color: AppColors.textSecondary)),
+            ),
+            Text('Split with friend',
+                style: AppType.sans(15, weight: FontWeight.w600)),
+            GestureDetector(
+              onTap: valid && !_saving ? onSave : null,
+              child: Text('Save',
+                  style: AppType.sans(14,
+                      weight: FontWeight.w600,
+                      color: valid && !_saving
+                          ? AppColors.green
+                          : AppColors.textQuaternary)),
+            ),
+          ],
+        ),
+      );
+
+  Widget _amountField() => Column(children: [
+        Text('TOTAL AMOUNT',
+            style: AppType.sans(11,
+                color: AppColors.textTertiary, letterSpacing: 1.2)),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _amount,
+          autofocus: true,
+          textAlign: TextAlign.center,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+          ],
+          style: AppType.serif(44),
+          decoration: InputDecoration(
+            border: InputBorder.none,
+            hintText: '₹0',
+            hintStyle: AppType.serif(44, color: AppColors.textQuaternary),
+            isCollapsed: true,
+          ),
+        ),
+      ]);
+
+  Widget _detailsCard(BuildContext context, repo, String friendName) => SurfaceCard(
+        clip: true,
+        padding: EdgeInsets.zero,
+        child: Column(children: [
+          _fieldRow('Title', child: TextField(
+            controller: _title,
+            style: AppType.sans(13.5, weight: FontWeight.w500),
+            decoration: const InputDecoration(
+                border: InputBorder.none,
+                isCollapsed: true,
+                hintText: 'Dinner, cab, rent…'),
+          )),
+          _tapRow('Pay from', _account?.label ?? 'Choose account', onTap: () async {
+            final a = await pickAccount(context, repo);
+            if (a != null) setState(() => _account = a);
+          }),
+          _tapRow('Date', _dateLabel(), onTap: _pickDate),
+          _tapRow('With', friendName, muted: true),
+        ]),
+      );
+
+  Widget _fieldRow(String label, {required Widget child}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: AppColors.hairline))),
+        child: Row(children: [
+          SizedBox(width: 64,
+              child: Text(label,
+                  style: AppType.sans(12, color: AppColors.textTertiary))),
+          Expanded(child: child),
+        ]),
+      );
+
+  Widget _tapRow(String label, String value,
+          {VoidCallback? onTap, bool muted = false}) =>
+      InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppColors.hairline))),
+          child: Row(children: [
+            SizedBox(width: 64,
+                child: Text(label,
+                    style: AppType.sans(12, color: AppColors.textTertiary))),
+            Expanded(
+                child: Text(value,
+                    style: AppType.sans(13.5,
+                        weight: FontWeight.w500,
+                        color: muted ? AppColors.textSecondary : AppColors.textPrimary))),
+            if (onTap != null)
+              const Text('›', style: TextStyle(fontSize: 16, color: Color(0xFFC6C9BE))),
+          ]),
+        ),
+      );
+
+  Widget _methodControl() => Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+            color: AppColors.fillStrong,
+            borderRadius: BorderRadius.circular(Radii.button)),
+        child: Row(
+          children: [
+            for (final m in SplitMethod.values)
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _method = m),
+                  child: Container(
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _method == m ? AppColors.surface : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Text(m.label,
+                        style: AppType.sans(13,
+                            weight: FontWeight.w500,
+                            color: _method == m
+                                ? AppColors.textPrimary
+                                : AppColors.textSecondary)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+
+  Widget _splitCard(SharedUser me, String friendUid, String friendName,
+      SplitResult result) {
+    return SurfaceCard(
+      padding: const EdgeInsets.all(4),
+      child: Column(children: [
+        _splitRow('You', me.uid, result, _exactMe, () => _weightMe,
+            (v) => setState(() => _weightMe = v), included: _payerIncluded),
+        const Divider(height: 1, color: AppColors.hairline),
+        _splitRow(friendName, friendUid, result, _exactFriend,
+            () => _weightFriend, (v) => setState(() => _weightFriend = v),
+            included: true),
+        const Divider(height: 1, color: AppColors.hairline),
+        SwitchListTile(
+          value: !_payerIncluded,
+          activeThumbColor: AppColors.green,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          title: Text("I'm not part of this",
+              style: AppType.sans(13, color: AppColors.textSecondary)),
+          onChanged: (v) => setState(() => _payerIncluded = !v),
+        ),
+      ]),
+    );
+  }
+
+  Widget _splitRow(String name, String uid, SplitResult result,
+      TextEditingController exactCtrl, int Function() weight,
+      ValueChanged<int> setWeight,
+      {required bool included}) {
+    final share = included ? (result.shares[uid] ?? 0) : 0;
+    final money = Money(share);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      child: Row(children: [
+        FriendAvatar(name, size: 32),
+        const SizedBox(width: 10),
+        Expanded(child: Text(name, style: AppType.rowTitle)),
+        if (!included)
+          Text('Not included',
+              style: AppType.sans(12, color: AppColors.textQuaternary))
+        else if (_method == SplitMethod.exact)
+          SizedBox(
+            width: 110,
+            child: TextField(
+              controller: exactCtrl,
+              onChanged: (_) => setState(() {}),
+              textAlign: TextAlign.right,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+              style: AppType.sans(14, weight: FontWeight.w600, numeric: true),
+              decoration: InputDecoration(
+                isDense: true,
+                prefixText: '₹',
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                    borderSide: const BorderSide(color: AppColors.hairline)),
+              ),
+            ),
+          )
+        else if (_method == SplitMethod.ratio)
+          Row(children: [
+            _stepBtn('−', () => setWeight((weight() - 1).clamp(1, 999))),
+            SizedBox(width: 34,
+                child: Text('${weight()}',
+                    textAlign: TextAlign.center,
+                    style: AppType.sans(14, weight: FontWeight.w600, numeric: true))),
+            _stepBtn('+', () => setWeight((weight() + 1).clamp(1, 999))),
+            const SizedBox(width: 12),
+            SizedBox(width: 80,
+                child: Text(MoneyFormatter.magnitude(money),
+                    textAlign: TextAlign.right,
+                    style: AppType.sans(14, weight: FontWeight.w600, numeric: true))),
+          ])
+        else
+          Text(MoneyFormatter.magnitude(money),
+              style: AppType.sans(15, weight: FontWeight.w600, numeric: true)),
+      ]),
+    );
+  }
+
+  Widget _stepBtn(String glyph, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 28, height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+              color: AppColors.fill, borderRadius: BorderRadius.circular(8)),
+          child: Text(glyph, style: AppType.sans(16, weight: FontWeight.w600)),
+        ),
+      );
+
+  Widget _validatorFooter(
+      SplitResult result, String meUid, int remaining, bool valid) {
+    String msg;
+    Color color;
+    if (_totalMinor <= 0) {
+      msg = 'Enter an amount';
+      color = AppColors.textSecondary;
+    } else if (_method == SplitMethod.exact && remaining != 0) {
+      final r = Money(remaining.abs());
+      msg = remaining > 0
+          ? '${MoneyFormatter.magnitude(r)} left to assign'
+          : '${MoneyFormatter.magnitude(r)} over';
+      color = AppColors.amber;
+    } else if (result.remainderMinor != 0) {
+      final r = Money(result.remainderMinor.abs());
+      final who = result.remainderUid == meUid ? 'your' : "the first person's";
+      msg = 'Rounding: +${MoneyFormatter.magnitude(r)} added to $who share';
+      color = AppColors.textSecondary;
+    } else {
+      msg = 'Splits evenly';
+      color = AppColors.textSecondary;
+    }
+    return Container(
+      padding: EdgeInsets.fromLTRB(Insets.xl, 12, Insets.xl,
+          12 + MediaQuery.of(context).padding.bottom),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: const Border(top: BorderSide(color: AppColors.hairline)),
+      ),
+      child: Row(children: [
+        Expanded(child: Text(msg, style: AppType.sans(12.5, color: color))),
+      ]),
+    );
+  }
+
+  String _dateLabel() {
+    const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    final today = DateTime.now();
+    final isToday = _date.year == today.year && _date.month == today.month && _date.day == today.day;
+    return '${isToday ? 'Today, ' : ''}${_date.day} ${mon[_date.month - 1]} ${_date.year}';
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+    );
+    if (picked != null) setState(() => _date = picked);
+  }
+
+  Future<void> _save(Connection conn, SharedUser me, String friendUid,
+      SplitResult result) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final shares = [
+        for (final e in result.shares.entries)
+          ParticipantShare(
+            uid: e.key,
+            amountMinor: e.value,
+            weight: e.key == me.uid ? _weightMe : _weightFriend,
+          ),
+      ];
+      final title = _title.text.trim().isEmpty ? 'Shared expense' : _title.text.trim();
+      await ref.read(sharedWriterProvider)!.createSharedExpense(
+            connection: conn,
+            title: title,
+            currency: 'INR',
+            totalMinor: _totalMinor,
+            date: _date,
+            method: _method,
+            shares: shares,
+            payerAccount: _account!,
+          );
+      ref.invalidate(sharedLedgerProvider);
+      if (mounted) context.pop();
+    } catch (e) {
+      setState(() => _saving = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save: $e')));
+      }
+    }
+  }
+}
