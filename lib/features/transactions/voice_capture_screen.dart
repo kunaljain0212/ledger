@@ -9,6 +9,8 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/money/money_formatter.dart';
+import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
@@ -134,7 +136,7 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
       });
       final json = Map<String, dynamic>.from(res.data);
       if (!mounted) return;
-      // Replace this screen with the prefilled flow so Back returns Home.
+      // Splits always go to review — they need an account + friend confirmation.
       final splitId = resolveSplitTarget(json, liveConnIds);
       if (splitId != null) {
         context.pushReplacement('/friends/$splitId/add-expense',
@@ -148,6 +150,23 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
         return;
       }
       final txn = buildVoiceTransaction(json, repo);
+      final confidence = (json['confidence'] as num?)?.toDouble() ?? 0;
+      final writer = ref.read(transactionWriterProvider);
+      // Auto-create only when the parse is confident AND complete (amount +
+      // the money-holding account resolved); otherwise fall through to the
+      // prefilled form so the user fills the gap and reviews.
+      if (writer != null && isAutoCreatable(txn, confidence)) {
+        final messenger = ScaffoldMessenger.of(context);
+        await writer.create(txn);
+        if (!mounted) return;
+        context.pop();
+        messenger.showSnackBar(SnackBar(
+          content: Text(
+              '${txn.kind.label} saved · ${MoneyFormatter.magnitude(txn.amount)}'),
+          behavior: SnackBarBehavior.floating,
+        ));
+        return;
+      }
       context.pushReplacement('/add', extra: AddTransactionArgs(template: txn));
     } catch (e) {
       if (!mounted) return;
@@ -283,6 +302,24 @@ String? resolveSplitTarget(
   if (json['isSplit'] != true) return null;
   final id = json['connectionId'] as String?;
   return (id != null && liveConnectionIds.contains(id)) ? id : null;
+}
+
+/// Whether a parsed transaction is safe to save without review: confident
+/// enough and complete — a positive amount plus the account that holds the
+/// money (source for expense, destination for income/refund). Transfers and
+/// anything ambiguous fall through to the review form. Pure — unit-tested.
+bool isAutoCreatable(LedgerTransaction txn, double confidence) {
+  if (confidence < 0.8) return false;
+  if (txn.amountMinor <= 0) return false;
+  switch (txn.kind) {
+    case TransactionKind.expense:
+      return txn.source != null;
+    case TransactionKind.income:
+    case TransactionKind.refund:
+      return txn.destination != null;
+    default:
+      return false;
+  }
 }
 
 /// Maps the `parseVoiceTransaction` result into a draft [LedgerTransaction]

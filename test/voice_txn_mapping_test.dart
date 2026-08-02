@@ -3,6 +3,7 @@ import 'package:ledger/data/ledger_data.dart';
 import 'package:ledger/data/ledger_repository.dart';
 import 'package:ledger/domain/enums.dart';
 import 'package:ledger/domain/models/account.dart';
+import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/domain/models/tag.dart';
 import 'package:ledger/features/transactions/voice_capture_screen.dart';
 
@@ -101,6 +102,42 @@ void main() {
         resolveSplitTarget({'isSplit': true, 'connectionId': 'c_x'}, live),
         isNull,
       );
+    });
+  });
+
+  group('isAutoCreatable', () {
+    LedgerTransaction expense(
+            {String sub = 's_sav', int amount = 12000, String kind = 'expense'}) =>
+        buildVoiceTransaction({
+          'kind': kind,
+          'amountMinor': amount,
+          'subAccountId': sub,
+          'title': 'x',
+          'confidence': 0.9,
+        }, _repo());
+
+    test('confident + resolved account → auto-creates', () {
+      expect(isAutoCreatable(expense(), 0.9), isTrue);
+    });
+
+    test('low confidence → review', () {
+      expect(isAutoCreatable(expense(), 0.5), isFalse);
+    });
+
+    test('unresolved account (no source) → review', () {
+      expect(isAutoCreatable(expense(sub: 'nope'), 0.95), isFalse);
+    });
+
+    test('zero amount → review', () {
+      expect(isAutoCreatable(expense(amount: 0), 0.95), isFalse);
+    });
+
+    test('income with a resolved destination → auto-creates', () {
+      expect(isAutoCreatable(expense(kind: 'income'), 0.9), isTrue);
+    });
+
+    test('transfer never auto-creates (needs two accounts)', () {
+      expect(isAutoCreatable(expense(kind: 'transfer'), 0.99), isFalse);
     });
   });
 }
