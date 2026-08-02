@@ -17,6 +17,7 @@ import '../../domain/models/recurring_rule.dart';
 import '../../domain/recurrence.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
+import '../../widgets/transaction_row.dart';
 
 /// Recurring — templates that write real entries, with failure modes surfaced.
 /// Reads the user's live `recurringRules` from Firestore; pause/resume/skip/end
@@ -137,13 +138,13 @@ class _RuleCard extends StatelessWidget {
   final dynamic repo;
   final WidgetRef ref;
 
-  ({Color bg, Color fg, String glyph}) get _tone => switch (rule.kind) {
-        TransactionKind.transfer =>
-          (bg: const Color(0xFFE4EAF6), fg: const Color(0xFF2A4A7C), glyph: '⇄'),
-        _ => rule.reviewState == RecurrenceReviewState.blocked
-            ? (bg: AppColors.terracottaTintBg, fg: AppColors.terracotta, glyph: '!')
-            : (bg: AppColors.terracottaTintBg, fg: AppColors.terracotta, glyph: '−'),
-      };
+  ({Color bg, Color fg, String glyph}) get _tone {
+    if (rule.reviewState == RecurrenceReviewState.blocked) {
+      return (bg: AppColors.terracottaTintBg, fg: AppColors.terracotta, glyph: '!');
+    }
+    final ks = KindStyle.of(rule.kind);
+    return (bg: ks.bg, fg: ks.fg, glyph: rule.kind.glyph);
+  }
 
   ({Color bg, Color fg, String label}) get _chip => switch (rule.reviewState) {
         RecurrenceReviewState.auto => (bg: AppColors.greenTintBg, fg: AppColors.green, label: 'Auto'),
