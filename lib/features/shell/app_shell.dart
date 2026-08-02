@@ -43,17 +43,25 @@ class _AppShellState extends State<AppShell> {
       bottomNavigationBar: _BottomNav(
         index: _index,
         onTap: _go,
-        onAdd: () => context.push('/add'),
+        // Context-relevant primary action: on the Accounts tab the "+" starts
+        // account creation; everywhere else it adds a transaction.
+        onAdd: () => context.push(_index == 1 ? '/onboarding' : '/add'),
+        onVoice: () => context.push('/voice'),
       ),
     );
   }
 }
 
 class _BottomNav extends StatelessWidget {
-  const _BottomNav({required this.index, required this.onTap, required this.onAdd});
+  const _BottomNav(
+      {required this.index,
+      required this.onTap,
+      required this.onAdd,
+      required this.onVoice});
   final int index;
   final ValueChanged<int> onTap;
   final VoidCallback onAdd;
+  final VoidCallback onVoice;
 
   static const _tabs = [
     (0, 'Home', Icons.home_outlined, Icons.home),
@@ -75,7 +83,7 @@ class _BottomNav extends StatelessWidget {
         children: [
           _tab(_tabs[0]),
           _tab(_tabs[1]),
-          _AddTab(onTap: onAdd),
+          _AddTab(onTap: onAdd, onVoice: onVoice),
           _tab(_tabs[2]),
           _tab(_tabs[3]),
         ],
@@ -105,22 +113,23 @@ class _BottomNav extends StatelessWidget {
 }
 
 class _AddTab extends StatelessWidget {
-  const _AddTab({required this.onTap});
+  const _AddTab({required this.onTap, required this.onVoice});
   final VoidCallback onTap;
+  final VoidCallback onVoice;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Center(
+      // FittedBox scales the pill down to fit its nav slot on narrow devices,
+      // so the two halves never overflow the Row regardless of screen width.
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
           child: Container(
-            width: 50,
-            height: 38,
-            alignment: Alignment.center,
+            height: 40,
             decoration: BoxDecoration(
               color: AppColors.green,
-              borderRadius: BorderRadius.circular(13),
+              borderRadius: BorderRadius.circular(14),
               boxShadow: [
                 BoxShadow(
                     color: AppColors.green.withValues(alpha: .3),
@@ -128,9 +137,27 @@ class _AddTab extends StatelessWidget {
                     offset: const Offset(0, 3)),
               ],
             ),
-            child: const Icon(Icons.add, size: 24, color: Color(0xFFEAF3EC)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              // Two equal halves: manual add (+) left, voice (mic) right, split
+              // by a hairline so the sizing reads as intentional.
+              _half(icon: Icons.add, onTap: onTap),
+              Container(width: 1, height: 20, color: const Color(0x33EAF3EC)),
+              _half(icon: Icons.mic, onTap: onVoice),
+            ]),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _half({required IconData icon, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 42,
+        height: 40,
+        child: Center(child: Icon(icon, size: 22, color: const Color(0xFFEAF3EC))),
       ),
     );
   }
