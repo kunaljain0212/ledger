@@ -8,6 +8,7 @@ import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/firestore/shared_writer.dart';
 import '../../data/providers.dart';
@@ -21,13 +22,18 @@ import 'friends_ui.dart';
 /// rows recalc live, a persistent validator footer, and a visible rounding
 /// note. Payer (creator) is the current user; the remainder is assigned to
 /// their share (ROUND-RULE). R2 UI covers 1 friend; the math is N-safe.
-/// Optional voice-prefill for the split builder. Only fills title/amount/method
-/// — the payer still picks the account and reviews before saving.
+/// Optional prefill for the split builder (from voice or a "convert to split"
+/// action). Fills title/amount/method — the payer still picks the account and
+/// reviews before saving. When [replaces] is set, that personal transaction is
+/// deleted only after the split saves successfully (convert-to-split), so a
+/// cancel never loses the original.
 class SharedExpensePrefill {
-  const SharedExpensePrefill({this.title, this.amountMinor, this.method});
+  const SharedExpensePrefill(
+      {this.title, this.amountMinor, this.method, this.replaces});
   final String? title;
   final int? amountMinor;
   final SplitMethod? method;
+  final LedgerTransaction? replaces;
 }
 
 class AddSharedExpenseScreen extends ConsumerStatefulWidget {
@@ -465,6 +471,13 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
             shares: shares,
             payerAccount: _account!,
           );
+      // Convert-to-split: remove the original personal expense only now that
+      // the shared expense is safely written (create-then-delete, so a failure
+      // leaves a recoverable duplicate rather than losing the expense).
+      final replaces = widget.prefill?.replaces;
+      if (replaces != null) {
+        await ref.read(transactionWriterProvider)?.delete(replaces);
+      }
       ref.invalidate(sharedLedgerProvider);
       if (mounted) context.pop();
     } catch (e) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/money/money.dart';
 import '../../core/money/money_formatter.dart';
@@ -8,13 +9,16 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
+import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/tag.dart';
+import '../../domain/shared/split_math.dart';
 import '../../widgets/sheets.dart';
+import '../friends/add_shared_expense_screen.dart';
 
 /// Arguments for the Add screen, passed via the router's `extra`.
 /// - [edit]: update an existing transaction in place (id preserved).
@@ -240,6 +244,52 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     final writer = ref.read(tagWriterProvider);
     if (writer == null || name.trim().isEmpty) return null;
     return writer.create(Tag(id: '', name: name.trim()));
+  }
+
+  /// Carries the in-progress expense (amount + title) into the shared-expense
+  /// split builder. A split is a cross-user shared expense, so it's created
+  /// through that screen (which owns the split math + shared writes) rather
+  /// than duplicating any of it here.
+  Future<void> _splitWithFriend() async {
+    final me = ref.read(sharedUserProvider);
+    if (me == null) {
+      _snack('Sign in with an email to split with friends');
+      return;
+    }
+    final ledger = await ref.read(sharedLedgerProvider.future);
+    final conns = ledger.connections;
+    if (!mounted) return;
+    if (conns.isEmpty) {
+      _snack('Add a friend first to split an expense');
+      context.push('/friends');
+      return;
+    }
+    var connId = conns.first.id;
+    if (conns.length > 1) {
+      final picked = await showPickerSheet(
+        context,
+        title: 'Split with',
+        searchHint: 'Search friends',
+        items: [
+          for (final c in conns)
+            PickerItem(id: c.id, label: c.displayName(c.otherUid(me.uid))),
+        ],
+      );
+      if (picked == null || !mounted) return;
+      connId = picked;
+    }
+    final title = _titleCtrl.text.trim();
+    context.pushReplacement(
+      '/friends/$connId/add-expense',
+      extra: SharedExpensePrefill(
+        title: title.isEmpty ? null : title,
+        amountMinor: _amountMinor > 0 ? _amountMinor : null,
+        method: SplitMethod.equal,
+        // In edit mode, hand over the original so it's deleted once the split
+        // saves (convert-to-split); null for a fresh entry.
+        replaces: _editing,
+      ),
+    );
   }
 
   AccountRef? _ref(LedgerRepository repo, String? subId) {
@@ -525,6 +575,17 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                         onTap: () => _pickTag(repo),
                       ),
                     _NavRow(label: 'Date', value: _dateLabel(), onTap: _pickDate),
+                    // Split an expense with a friend — carries the entered
+                    // amount/title into the shared-expense builder. In edit mode
+                    // this converts the existing expense (deleted on split save);
+                    // hidden for expenses that are already part of a split.
+                    if (_type == TransactionKind.expense &&
+                        _editing?.sharedExpenseId == null)
+                      _NavRow(
+                        label: _isEditing ? 'Convert' : 'Split',
+                        value: _isEditing ? 'To a split with a friend' : 'With a friend',
+                        onTap: _splitWithFriend,
+                      ),
                   ]),
                 ),
                 if (isCardSpend) ...[

@@ -477,6 +477,52 @@ void main() {
       expect(await spendOf(rohan), 3000);
     });
   });
+
+  test('convert-to-split: original expense replaced by a split, balance nets, no dupe',
+      () async {
+    final conn = await connect(asha, rohan);
+    final txnWriter = TransactionWriter(db, FirestoreRefs(db, asha.uid));
+
+    // A plain personal expense: Asha spends ₹130 from her account.
+    final original = LedgerTransaction(
+      id: 't_orig',
+      kind: TransactionKind.expense,
+      title: 'Dinner',
+      amountMinor: 13000,
+      date: DateTime(2026, 1, 1),
+      source: acctOf(asha),
+    );
+    await txnWriter.create(original);
+    expect(await balanceOf(asha), -13000);
+
+    // Convert = create the shared expense, THEN delete the original — exactly
+    // the order AddSharedExpenseScreen._save uses (create-then-delete, so a
+    // failure can't lose the expense).
+    await writerFor(asha).createSharedExpense(
+      connection: conn,
+      title: 'Dinner',
+      currency: 'INR',
+      totalMinor: 13000,
+      date: DateTime(2026, 1, 1),
+      method: SplitMethod.exact,
+      shares: const [
+        ParticipantShare(uid: 'asha', amountMinor: 10000),
+        ParticipantShare(uid: 'rohan', amountMinor: 3000),
+      ],
+      payerAccount: acctOf(asha),
+    );
+    await txnWriter.delete(original);
+
+    // Balance nets to the single split movement (original fully reversed).
+    expect(await balanceOf(asha), -13000);
+    // Only the shared-expense entry survives; the personal one is gone.
+    final active = await txnsOf(asha);
+    expect(active.length, 1);
+    expect(active.single.sharedExpenseId, isNotNull);
+    expect(active.single.analyticsMinor, 10000); // Asha's own share
+    // Rohan owes Asha ₹30.
+    expect(bals(await fetch(asha), asha, rohan).single.netMinor, 3000);
+  });
 }
 
 class _U {
