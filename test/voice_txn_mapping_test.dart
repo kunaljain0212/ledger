@@ -1,0 +1,106 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ledger/data/ledger_data.dart';
+import 'package:ledger/data/ledger_repository.dart';
+import 'package:ledger/domain/enums.dart';
+import 'package:ledger/domain/models/account.dart';
+import 'package:ledger/domain/models/tag.dart';
+import 'package:ledger/features/transactions/voice_capture_screen.dart';
+
+LedgerRepository _repo() => InMemoryLedgerRepository(
+      LedgerData.empty().copyWith(
+        accounts: const [
+          Account(id: 'a_hdfc', name: 'HDFC', type: AccountType.bank),
+        ],
+        subAccounts: const [
+          SubAccount(id: 's_sav', accountId: 'a_hdfc', name: 'Savings'),
+        ],
+        tags: const [Tag(id: 't_transport', name: 'Transport')],
+      ),
+    );
+
+void main() {
+  test('maps a valid parse to an expense drawing from the named account', () {
+    final txn = buildVoiceTransaction({
+      'kind': 'expense',
+      'amountMinor': 12000,
+      'tagId': 't_transport',
+      'subAccountId': 's_sav',
+      'title': 'Auto ride',
+      'confidence': 0.9,
+    }, _repo());
+
+    expect(txn.kind, TransactionKind.expense);
+    expect(txn.amountMinor, 12000); // positive magnitude
+    expect(txn.source?.subAccountId, 's_sav');
+    expect(txn.destination, isNull);
+    expect(txn.tagId, 't_transport');
+    expect(txn.title, 'Auto ride');
+  });
+
+  test('income lands in destination, not source', () {
+    final txn = buildVoiceTransaction({
+      'kind': 'income',
+      'amountMinor': 500000,
+      'subAccountId': 's_sav',
+      'title': 'Salary',
+      'confidence': 0.8,
+    }, _repo());
+
+    expect(txn.destination?.subAccountId, 's_sav');
+    expect(txn.source, isNull);
+  });
+
+  test('unknown account/tag ids are dropped so the form forces a pick', () {
+    final txn = buildVoiceTransaction({
+      'kind': 'expense',
+      'amountMinor': 999,
+      'tagId': 'nope',
+      'subAccountId': 'nope',
+      'title': 'Mystery',
+      'confidence': 0.3,
+    }, _repo());
+
+    expect(txn.source, isNull);
+    expect(txn.tagId, isNull);
+  });
+
+  test('negative or missing amount never flips sign; defaults are safe', () {
+    final txn = buildVoiceTransaction({
+      'kind': 'garbage',
+      'amountMinor': -700,
+      'confidence': 0.1,
+    }, _repo());
+
+    expect(txn.kind, TransactionKind.expense); // bad kind → expense
+    expect(txn.amountMinor, 700); // abs magnitude
+    expect(txn.currency, 'INR');
+    expect(txn.title, TransactionKind.expense.label); // missing title → label
+  });
+
+  group('resolveSplitTarget', () {
+    const live = {'c_rohan', 'c_amit'};
+
+    test('returns the connection id for a matched split', () {
+      expect(
+        resolveSplitTarget(
+            {'isSplit': true, 'connectionId': 'c_rohan'}, live),
+        'c_rohan',
+      );
+    });
+
+    test('null when not a split', () {
+      expect(
+        resolveSplitTarget(
+            {'isSplit': false, 'connectionId': 'c_rohan'}, live),
+        isNull,
+      );
+    });
+
+    test('null when the friend is not a live connection', () {
+      expect(
+        resolveSplitTarget({'isSplit': true, 'connectionId': 'c_x'}, live),
+        isNull,
+      );
+    });
+  });
+}

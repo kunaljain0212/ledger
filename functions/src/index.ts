@@ -1,7 +1,9 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { setGlobalOptions } from "firebase-functions/v2";
+import { defineSecret } from "firebase-functions/params";
 import * as admin from "firebase-admin";
+import OpenAI from "openai";
 import { DateTime } from "luxon";
 import {
   clampToMonth,
@@ -277,3 +279,136 @@ export const deleteAllUserData = onCall(async (req) => {
   await db.recursiveDelete(db.collection("users").doc(uid));
   return { ok: true };
 });
+
+const OPENAI_API_KEY = defineSecret("OPENAI_API_KEY");
+
+/**
+ * Parse a spoken sentence into a single draft transaction. Callable, requires
+ * an authenticated caller. The app supplies its own live accounts + tags so the
+ * model resolves ids against exactly what the user has — nothing is stored
+ * server-side and no financial data is persisted here; the returned draft only
+ * pre-fills the add-transaction form (the user still confirms + saves).
+ *
+ * Input:  { transcript: string,
+ *           accounts: {subAccountId, accountId, label, type}[],
+ *           tags: {id, name}[] }
+ * Output: the record_transaction function-call arguments (see the schema below).
+ */
+export const parseVoiceTransaction = onCall(
+  { secrets: [OPENAI_API_KEY] },
+  async (req) => {
+    if (!req.auth?.uid) {
+      throw new HttpsError("unauthenticated", "Sign-in required.");
+    }
+    const transcript = String(req.data?.transcript ?? "").trim();
+    if (!transcript) {
+      throw new HttpsError("invalid-argument", "transcript is required.");
+    }
+    const accounts = Array.isArray(req.data?.accounts) ? req.data.accounts : [];
+    const tags = Array.isArray(req.data?.tags) ? req.data.tags : [];
+    const connections = Array.isArray(req.data?.connections)
+      ? req.data.connections
+      : [];
+
+    const openai = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
+    const resp = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      tool_choice: {
+        type: "function",
+        function: { name: "record_transaction" },
+      },
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "record_transaction",
+            description:
+              "Record the single transaction described by the user's sentence.",
+            parameters: {
+              type: "object",
+              properties: {
+                kind: {
+                  type: "string",
+                  enum: ["expense", "income", "transfer", "refund"],
+                  description:
+                    "expense unless the sentence clearly says otherwise",
+                },
+                amountMinor: {
+                  type: "integer",
+                  description:
+                    "amount in minor units (paise): rupees * 100, e.g. 120 rupees = 12000",
+                },
+                currency: {
+                  type: "string",
+                  description: "ISO code, default INR",
+                },
+                tagId: {
+                  type: ["string", "null"],
+                  description:
+                    "id of the best-matching tag from the provided list, or null if none clearly fits",
+                },
+                subAccountId: {
+                  type: ["string", "null"],
+                  description:
+                    "subAccountId of the account the user named, or null if not stated / ambiguous",
+                },
+                title: {
+                  type: "string",
+                  description: "short human title, e.g. 'Auto ride'",
+                },
+                note: { type: ["string", "null"] },
+                isSplit: {
+                  type: "boolean",
+                  description:
+                    "true if the user wants to split/share this expense with a friend (e.g. 'split dinner with Rohan')",
+                },
+                connectionId: {
+                  type: ["string", "null"],
+                  description:
+                    "when isSplit, the id of the matching friend connection from the provided connections; null if none clearly matches",
+                },
+                splitMethod: {
+                  type: ["string", "null"],
+                  enum: ["equal", "exact", "ratio", null],
+                  description: "how to split; default equal",
+                },
+                confidence: {
+                  type: "number",
+                  description: "0..1 overall confidence in this parse",
+                },
+              },
+              required: ["kind", "amountMinor", "title", "confidence"],
+            },
+          },
+        },
+      ],
+      messages: [
+        {
+          role: "system",
+          content:
+            "You convert one spoken sentence into one money transaction for a personal-finance app in India (currency INR). " +
+            "Pick tagId only from the provided tags and subAccountId only from the provided accounts, matching on meaning " +
+            "(e.g. 'auto ride' -> a Transport tag, 'HDFC savings' -> the matching account). If the account or tag is not " +
+            "stated or is ambiguous, return null for it and lower the confidence — never guess an id that wasn't provided. " +
+            "Amount is always a positive magnitude in minor units. " +
+            "If the user says to split/share the expense with a named friend, set isSplit true and connectionId " +
+            "to the matching friend from the provided connections (match on name); otherwise isSplit false and connectionId null.\n\n" +
+            `Accounts: ${JSON.stringify(accounts)}\n` +
+            `Tags: ${JSON.stringify(tags)}\n` +
+            `Connections (friends): ${JSON.stringify(connections)}`,
+        },
+        { role: "user", content: transcript },
+      ],
+    });
+
+    const call = resp.choices[0]?.message?.tool_calls?.[0];
+    if (!call || call.type !== "function") {
+      throw new HttpsError("internal", "Model returned no transaction.");
+    }
+    try {
+      return JSON.parse(call.function.arguments);
+    } catch {
+      throw new HttpsError("internal", "Model returned malformed JSON.");
+    }
+  }
+);

@@ -23,6 +23,7 @@ import '../features/shell/app_shell.dart';
 import '../features/tags/tags_screen.dart';
 import '../features/transactions/add_transaction_screen.dart';
 import '../features/transactions/transaction_detail_screen.dart';
+import '../features/transactions/voice_capture_screen.dart';
 
 /// Declarative routing. The app shell (four tabs) is the root; detail screens
 /// are pushed on top and the amount-first Add and Balance flows are
@@ -81,6 +82,13 @@ GoRouter buildRouter() {
         ),
       ),
       GoRoute(
+        path: '/voice',
+        pageBuilder: (context, state) => const MaterialPage(
+          fullscreenDialog: true,
+          child: VoiceCaptureScreen(),
+        ),
+      ),
+      GoRoute(
         path: '/balance',
         pageBuilder: (context, state) => MaterialPage(
           fullscreenDialog: true,
@@ -132,8 +140,10 @@ GoRouter buildRouter() {
       ),
       GoRoute(
         path: '/friends/:id/add-expense',
-        builder: (context, state) =>
-            AddSharedExpenseScreen(connectionId: state.pathParameters['id']!),
+        builder: (context, state) => AddSharedExpenseScreen(
+          connectionId: state.pathParameters['id']!,
+          prefill: state.extra as SharedExpensePrefill?,
+        ),
       ),
       GoRoute(path: '/states', builder: (context, state) => const EdgeCasesScreen()),
       GoRoute(

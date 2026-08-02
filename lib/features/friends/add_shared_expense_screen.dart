@@ -21,9 +21,23 @@ import 'friends_ui.dart';
 /// rows recalc live, a persistent validator footer, and a visible rounding
 /// note. Payer (creator) is the current user; the remainder is assigned to
 /// their share (ROUND-RULE). R2 UI covers 1 friend; the math is N-safe.
+/// Optional voice-prefill for the split builder. Only fills title/amount/method
+/// — the payer still picks the account and reviews before saving.
+class SharedExpensePrefill {
+  const SharedExpensePrefill({this.title, this.amountMinor, this.method});
+  final String? title;
+  final int? amountMinor;
+  final SplitMethod? method;
+}
+
 class AddSharedExpenseScreen extends ConsumerStatefulWidget {
-  const AddSharedExpenseScreen({super.key, required this.connectionId});
+  const AddSharedExpenseScreen({
+    super.key,
+    required this.connectionId,
+    this.prefill,
+  });
   final String connectionId;
+  final SharedExpensePrefill? prefill;
 
   @override
   ConsumerState<AddSharedExpenseScreen> createState() => _State();
@@ -46,6 +60,15 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
   void initState() {
     super.initState();
     _amount.addListener(() => setState(() {}));
+    final p = widget.prefill;
+    if (p != null) {
+      if (p.title != null && p.title!.isNotEmpty) _title.text = p.title!;
+      if (p.amountMinor != null && p.amountMinor! > 0) {
+        final r = p.amountMinor! ~/ 100, paise = p.amountMinor! % 100;
+        _amount.text = paise == 0 ? '$r' : '$r.${paise.toString().padLeft(2, '0')}';
+      }
+      if (p.method != null) _method = p.method!;
+    }
   }
 
   @override
