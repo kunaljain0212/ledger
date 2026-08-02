@@ -96,10 +96,14 @@ class SharedWriter {
     required List<ParticipantShare> shares,
     required AccountRef payerAccount,
     String? tagId,
+    String? id,
   }) async {
-    final id = refs.sharedExpenses.doc().id;
+    // A deterministic [id] (passed by the recurring catch-up) makes generation
+    // idempotent: the SE doc and the payer's `t_se_<id>` entry converge on the
+    // same docs across re-runs, so a partial write self-heals instead of duping.
+    final expenseId = id ?? refs.sharedExpenses.doc().id;
     final expense = SharedExpense(
-      id: id,
+      id: expenseId,
       connectionId: connection.id,
       memberUids: connection.memberUids,
       creatorId: me.uid,
@@ -112,14 +116,14 @@ class SharedWriter {
       payerAccountLabel: payerAccount.label,
       tagId: tagId,
     );
-    await refs.sharedExpenses.doc(id).set({
+    await refs.sharedExpenses.doc(expenseId).set({
       ...expense.toMap(),
       'createdAt': FieldValue.serverTimestamp(),
     });
     // Payer's real cash movement, tagged to the shared expense so analytics
     // attribute only the payer's share.
     await _txns.create(LedgerTransaction(
-      id: 't_se_$id',
+      id: 't_se_$expenseId',
       kind: TransactionKind.expense,
       title: title,
       amountMinor: totalMinor,
@@ -127,7 +131,7 @@ class SharedWriter {
       date: date,
       source: payerAccount,
       tagId: tagId,
-      sharedExpenseId: id,
+      sharedExpenseId: expenseId,
       personalShareMinor: expense.payerShareMinor(),
       creationSource: CreationSource.system,
     ));

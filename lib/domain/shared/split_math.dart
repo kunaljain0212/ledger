@@ -27,6 +27,15 @@ class SplitParticipant {
   final String uid;
   final int weight;
   final int exactMinor;
+
+  Map<String, dynamic> toMap() =>
+      {'uid': uid, 'weight': weight, 'exactMinor': exactMinor};
+
+  factory SplitParticipant.fromMap(Map<String, dynamic> m) => SplitParticipant(
+        m['uid'] as String,
+        weight: (m['weight'] as num?)?.toInt() ?? 1,
+        exactMinor: (m['exactMinor'] as num?)?.toInt() ?? 0,
+      );
 }
 
 /// The computed shares plus which participant absorbed the rounding remainder

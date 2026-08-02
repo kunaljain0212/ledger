@@ -4,6 +4,7 @@ import 'package:ledger/domain/enums.dart';
 import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/domain/models/recurring_rule.dart';
 import 'package:ledger/domain/recurrence.dart';
+import 'package:ledger/domain/shared/split_math.dart';
 
 /// In-memory gateway that records what the service would write, so the planner
 /// can be tested without Firestore.
@@ -22,6 +23,17 @@ class FakeCatchupGateway implements RecurringCatchupGateway {
   Future<void> createTransaction(LedgerTransaction txn) async {
     created.add(txn);
     existing.add(txn.id);
+  }
+
+  /// Recorded shared-occurrence generations: (ruleId, sharedExpenseId, date).
+  final List<({String ruleId, String sharedExpenseId, DateTime date})> sharedCreated = [];
+
+  @override
+  Future<void> createSharedOccurrence(
+      RecurringRule rule, String sharedExpenseId, DateTime date) async {
+    sharedCreated.add((ruleId: rule.id, sharedExpenseId: sharedExpenseId, date: date));
+    // Mark the payer entry present, mirroring the real gateway's `t_se_<id>`.
+    existing.add('t_se_$sharedExpenseId');
   }
 
   @override
@@ -45,6 +57,9 @@ RecurringRule _rule({
   RecurringState state = RecurringState.enabled,
   AccountRef? source,
   AccountRef? destination,
+  String? connectionId,
+  SplitMethod? splitMethod,
+  List<SplitParticipant> splitParticipants = const [],
 }) =>
     RecurringRule(
       id: id,
@@ -60,6 +75,9 @@ RecurringRule _rule({
       state: state,
       source: source ?? _ref('sav'),
       destination: destination,
+      connectionId: connectionId,
+      splitMethod: splitMethod,
+      splitParticipants: splitParticipants,
     );
 
 void main() {
@@ -245,6 +263,89 @@ void main() {
         report.results.firstWhere((r) => r.ruleId == 'sip_bad').skipped,
         SkipReason.blockedAccount,
       );
+    });
+  });
+
+  group('RecurringCatchupService.run — shared rules', () {
+    RecurringRule sharedRule({
+      DateTime? nextOccurrence,
+      DateTime? lastGeneratedAt,
+      RecurringMode mode = RecurringMode.automatic,
+    }) =>
+        _rule(
+          id: 'dinner',
+          nextOccurrence: nextOccurrence ?? DateTime(2026, 5, 1),
+          lastGeneratedAt: lastGeneratedAt,
+          mode: mode,
+          source: _ref('sav'),
+          connectionId: 'aaa_bbb',
+          splitMethod: SplitMethod.equal,
+          splitParticipants: const [
+            SplitParticipant('aaa'),
+            SplitParticipant('bbb'),
+          ],
+        );
+
+    test('routes to createSharedOccurrence with deterministic ids', () async {
+      final gw = FakeCatchupGateway();
+      final report = await RecurringCatchupService(gw)
+          .run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+
+      expect(report.created, 3);
+      // No plain transactions written — shared path only.
+      expect(gw.created, isEmpty);
+      expect(gw.sharedCreated.map((s) => s.sharedExpenseId).toList(), [
+        'dinner_2026-05-01',
+        'dinner_2026-06-01',
+        'dinner_2026-07-01',
+      ]);
+      expect(isoDate(gw.watermarks['dinner']!.last), '2026-07-01');
+      expect(isoDate(gw.watermarks['dinner']!.next), '2026-08-01');
+    });
+
+    test('is idempotent on re-run (existing t_se_<id> guards)', () async {
+      final gw = FakeCatchupGateway();
+      final svc = RecurringCatchupService(gw);
+      await svc.run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+      final before = gw.sharedCreated.length;
+      final second = await svc
+          .run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+
+      expect(gw.sharedCreated.length, before);
+      expect(second.created, 0);
+    });
+
+    test('picks up after a partial prior run', () async {
+      final gw = FakeCatchupGateway();
+      gw.existing.add('t_se_dinner_2026-05-01'); // May already generated
+      final report = await RecurringCatchupService(gw)
+          .run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+
+      expect(gw.sharedCreated.map((s) => s.sharedExpenseId).toList(),
+          ['dinner_2026-06-01', 'dinner_2026-07-01']);
+      expect(report.created, 2);
+    });
+
+    test('blocked when the payer account is gone', () async {
+      final gw = FakeCatchupGateway();
+      final rule = _rule(
+        id: 'dinner',
+        nextOccurrence: DateTime(2026, 5, 1),
+        source: _ref('archived_sub'),
+        connectionId: 'aaa_bbb',
+        splitMethod: SplitMethod.equal,
+        splitParticipants: const [SplitParticipant('aaa'), SplitParticipant('bbb')],
+      );
+      final report = await RecurringCatchupService(gw)
+          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+
+      expect(gw.sharedCreated, isEmpty);
+      expect(report.results.single.skipped, SkipReason.blockedAccount);
+    });
+
+    test('reviewQueue never surfaces a shared rule', () {
+      final rule = sharedRule(mode: RecurringMode.reviewBeforeAdding);
+      expect(reviewQueue([rule], {}, today), isEmpty);
     });
   });
 

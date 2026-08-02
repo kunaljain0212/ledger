@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/money/money.dart';
 import '../enums.dart';
+import '../shared/split_math.dart';
 import 'ledger_transaction.dart';
 
 /// A template that generates real transactions on a schedule. Generation itself
@@ -28,6 +29,9 @@ class RecurringRule {
     this.reviewState = RecurrenceReviewState.auto,
     this.routeLabel = '',
     this.note,
+    this.connectionId,
+    this.splitMethod,
+    this.splitParticipants = const [],
     this.schemaVersion = 1,
   });
 
@@ -55,7 +59,17 @@ class RecurringRule {
   /// Denormalised "HDFC Savings → expense" style route line for display.
   final String routeLabel;
   final String? note;
+
+  /// When set, this rule generates a *shared expense* with a friend each
+  /// occurrence instead of a plain personal transaction. The [connectionId] is
+  /// the friendship's deterministic id; [source] is the payer account (always
+  /// the rule owner). Shared rules are always `expense` kind + `automatic` mode.
+  final String? connectionId;
+  final SplitMethod? splitMethod;
+  final List<SplitParticipant> splitParticipants;
   final int schemaVersion;
+
+  bool get isShared => connectionId != null;
 
   Money get amount => Money(amountMinor, currency: currency);
 
@@ -77,6 +91,9 @@ class RecurringRule {
         'reviewState': reviewState.name,
         'routeLabel': routeLabel,
         'note': note,
+        'connectionId': connectionId,
+        'splitMethod': splitMethod?.name,
+        'splitParticipants': [for (final p in splitParticipants) p.toMap()],
         'schemaVersion': schemaVersion,
       };
 
@@ -107,6 +124,14 @@ class RecurringRule {
             .byName((m['reviewState'] as String?) ?? 'auto'),
         routeLabel: (m['routeLabel'] as String?) ?? '',
         note: m['note'] as String?,
+        connectionId: m['connectionId'] as String?,
+        splitMethod: m['splitMethod'] == null
+            ? null
+            : SplitMethod.values.byName(m['splitMethod'] as String),
+        splitParticipants: [
+          for (final p in (m['splitParticipants'] as List? ?? []))
+            SplitParticipant.fromMap((p as Map).cast<String, dynamic>()),
+        ],
         schemaVersion: (m['schemaVersion'] as num?)?.toInt() ?? 1,
       );
 }

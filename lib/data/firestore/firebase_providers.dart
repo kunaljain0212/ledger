@@ -20,6 +20,7 @@ import 'firestore_refs.dart';
 import 'firestore_seed.dart';
 import 'recurring_catchup_gateway.dart';
 import 'rule_tag_writers.dart';
+import 'shared_providers.dart';
 import 'statement_catchup_gateway.dart';
 import 'statement_writer.dart';
 import 'transaction_writer.dart';
@@ -210,7 +211,8 @@ Future<CatchupReport> runRecurringCatchup(Ref ref, {DateTime? now}) async {
       if (!s.archived) s.id,
   };
 
-  final gateway = FirestoreCatchupGateway(refs, writer, recurring);
+  final gateway =
+      FirestoreCatchupGateway(refs, writer, recurring, ref.read(sharedWriterProvider));
   final report = await RecurringCatchupService(gateway).run(
     rules: data.recurringRules,
     liveSubAccountIds: liveSubAccountIds,

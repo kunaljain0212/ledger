@@ -48,6 +48,17 @@ String occurrenceKey(String ruleId, DateTime dueDate) =>
 String occurrenceTransactionId(String ruleId, DateTime dueDate) =>
     't_${occurrenceKey(ruleId, dueDate)}';
 
+/// The deterministic shared-expense doc id a recurring shared rule generates for
+/// [dueDate], so re-runs never create a duplicate expense.
+String sharedOccurrenceId(String ruleId, DateTime dueDate) =>
+    occurrenceKey(ruleId, dueDate);
+
+/// The payer's ledger transaction id for a recurring shared occurrence. Mirrors
+/// [SharedWriter.createSharedExpense]'s `t_se_<expenseId>`, so the catch-up
+/// existence check can guard on it.
+String sharedOccurrenceTxnId(String ruleId, DateTime dueDate) =>
+    't_se_${sharedOccurrenceId(ruleId, dueDate)}';
+
 /// The next occurrence strictly after [from], as a calendar date.
 ///
 /// Deterministic month-end handling: a monthly/yearly rule anchored on day

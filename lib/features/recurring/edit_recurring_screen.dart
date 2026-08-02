@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../data/firestore/shared_providers.dart';
+import '../../data/firestore/shared_writer.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
@@ -16,6 +19,8 @@ import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/recurring_rule.dart';
 import '../../domain/models/tag.dart';
 import '../../domain/recurrence.dart';
+import '../../domain/shared/shared_models.dart';
+import '../../domain/shared/split_math.dart';
 import '../../widgets/sheets.dart';
 
 /// Create or edit a recurring rule. Persists through [RecurringWriter]
@@ -42,9 +47,23 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
   late RecurringMode _mode;
   bool _saving = false;
 
+  // Shared-expense split (expense kind only). When [_shared] is on, each
+  // occurrence generates a shared expense with [_connectionId] instead of a
+  // plain entry; the "From" account becomes the payer account.
+  bool _shared = false;
+  String? _connectionId;
+  SplitMethod _splitMethod = SplitMethod.equal;
+  int _weightMe = 1;
+  int _weightFriend = 1;
+  bool _payerIncluded = true;
+  late final TextEditingController _exactMe;
+  late final TextEditingController _exactFriend;
+  bool _sharedLoaded = false; // one-shot hydrate of split state when editing
+
   bool get _isEditing => widget.existing != null;
   bool get _isTransfer => _kind == TransactionKind.transfer;
   bool get _isIncome => _kind == TransactionKind.income;
+  bool get _isExpense => _kind == TransactionKind.expense;
   bool get _hasDay =>
       _interval == RecurringInterval.monthly || _interval == RecurringInterval.yearly;
 
@@ -60,6 +79,11 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
     _interval = e?.interval ?? RecurringInterval.monthly;
     _anchorDay = e?.anchorDay ?? 1;
     _mode = e?.mode ?? RecurringMode.automatic;
+    _exactMe = TextEditingController();
+    _exactFriend = TextEditingController();
+    _shared = e?.isShared ?? false;
+    _connectionId = e?.connectionId;
+    _splitMethod = e?.splitMethod ?? SplitMethod.equal;
     if (e != null) {
       _sourceSubId =
           _isIncome ? e.destination?.subAccountId : e.source?.subAccountId;
@@ -71,8 +95,43 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
   void dispose() {
     _amountCtrl.dispose();
     _titleCtrl.dispose();
+    _exactMe.dispose();
+    _exactFriend.dispose();
     super.dispose();
   }
+
+  /// One-shot rebuild of per-participant weights/exacts from a shared rule being
+  /// edited, once [me]'s uid is known (needed to tell "me" from the friend).
+  void _hydrateShared(SharedUser me) {
+    if (_sharedLoaded) return;
+    _sharedLoaded = true;
+    final parts = widget.existing?.splitParticipants ?? const [];
+    if (parts.isEmpty) return;
+    _payerIncluded = parts.any((p) => p.uid == me.uid);
+    for (final p in parts) {
+      final mine = p.uid == me.uid;
+      if (mine) {
+        _weightMe = p.weight;
+        if (p.exactMinor > 0) _exactMe.text = (p.exactMinor / 100).toString();
+      } else {
+        _weightFriend = p.weight;
+        if (p.exactMinor > 0) _exactFriend.text = (p.exactMinor / 100).toString();
+      }
+    }
+  }
+
+  int _exactMinor(TextEditingController c) {
+    final v = double.tryParse(c.text.trim());
+    return v == null ? 0 : Money.fromMajor(v).minorUnits;
+  }
+
+  /// Split rows for the current amount/method — always [me] (if included) then
+  /// the friend, matching the shared-writer's participant ordering.
+  List<SplitParticipant> _splitParticipants(String meUid, String friendUid) => [
+        if (_payerIncluded)
+          SplitParticipant(meUid, weight: _weightMe, exactMinor: _exactMinor(_exactMe)),
+        SplitParticipant(friendUid, weight: _weightFriend, exactMinor: _exactMinor(_exactFriend)),
+      ];
 
   int get _amountRupees => int.tryParse(_amountCtrl.text.trim()) ?? 0;
 
@@ -82,6 +141,15 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
     if (_isTransfer && (_destSubId == null || _destSubId == _sourceSubId)) {
       return false;
     }
+    if (_shared && _connectionId == null) return false;
+    return true;
+  }
+
+  /// Split-specific validity (exact rows sum to the total; every non-payer share
+  /// is strictly positive). Mirrors the add-shared-expense validator.
+  bool _splitValid(SplitResult result, String meUid, int remaining) {
+    if (_splitMethod == SplitMethod.exact && remaining != 0) return false;
+    if (zeroNonPayerShares(result, meUid).isNotEmpty) return false;
     return true;
   }
 
@@ -186,10 +254,35 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
       _snack("Not signed in — can't save yet.");
       return;
     }
+    final sharedOn = _isExpense && _shared && _connectionId != null;
     final source = _isIncome ? null : _ref(repo, _sourceSubId);
     final dest = _isIncome ? _ref(repo, _sourceSubId) : (_isTransfer ? _ref(repo, _destSubId) : null);
-    final routeLabel = _routeLabel(repo, source, dest);
     final e = widget.existing;
+
+    // Shared rules are automatic-only (the review card can't create a shared
+    // expense) — force it, so a leftover review flag never blocks generation.
+    final mode = sharedOn ? RecurringMode.automatic : _mode;
+
+    List<SplitParticipant> splitParticipants = const [];
+    String routeLabel;
+    if (sharedOn) {
+      final me = ref.read(sharedUserProvider);
+      final conn = ref
+          .read(sharedLedgerProvider)
+          .valueOrNull
+          ?.connections
+          .where((c) => c.id == _connectionId)
+          .firstOrNull;
+      if (me == null || conn == null) {
+        _snack("Couldn't load your friend — try again.");
+        return;
+      }
+      final friendUid = conn.otherUid(me.uid);
+      splitParticipants = _splitParticipants(me.uid, friendUid);
+      routeLabel = 'Split with ${conn.displayName(friendUid)} · ${source?.label ?? ''}';
+    } else {
+      routeLabel = _routeLabel(repo, source, dest);
+    }
 
     // Recompute the next occurrence for a new rule, or when the schedule changed.
     final scheduleChanged = e == null ||
@@ -212,12 +305,15 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
       nextOccurrence: next,
       lastGeneratedAt: e?.lastGeneratedAt,
       endDate: e?.endDate,
-      mode: _mode,
+      mode: mode,
       state: RecurringState.enabled,
-      reviewState: _mode == RecurringMode.reviewBeforeAdding
+      reviewState: mode == RecurringMode.reviewBeforeAdding
           ? RecurrenceReviewState.review
           : RecurrenceReviewState.auto,
       routeLabel: routeLabel,
+      connectionId: sharedOn ? _connectionId : null,
+      splitMethod: sharedOn ? _splitMethod : null,
+      splitParticipants: splitParticipants,
     );
 
     setState(() => _saving = true);
@@ -267,6 +363,33 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
     final repo = ref.watch(ledgerRepositoryProvider);
     _ensureDefaults(repo);
 
+    // Shared-split context (expense only). `me`/connections come from Friends.
+    final me = ref.watch(sharedUserProvider);
+    final connections =
+        ref.watch(sharedLedgerProvider).valueOrNull?.connections ?? const <Connection>[];
+    if (_shared && _connectionId == null && connections.length == 1) {
+      _connectionId = connections.first.id; // default to the only friend
+    }
+    final conn = _connectionId == null
+        ? null
+        : connections.where((c) => c.id == _connectionId).firstOrNull;
+    final totalMinor = Money.fromMajor(_amountRupees).minorUnits;
+    String? friendUid;
+    SplitResult? split;
+    var remaining = 0;
+    var splitOk = true;
+    if (_shared && me != null && conn != null) {
+      _hydrateShared(me);
+      friendUid = conn.otherUid(me.uid);
+      final parts = _splitParticipants(me.uid, friendUid);
+      split = computeShares(
+          totalMinor: totalMinor, method: _splitMethod, participants: parts, payerId: me.uid);
+      remaining = remainingFor(totalMinor, parts);
+      splitOk = _splitValid(split, me.uid, remaining);
+    }
+    final saveOk =
+        _canSave && (!(_isExpense && _shared) || (conn != null && splitOk));
+
     return Scaffold(
       backgroundColor: AppColors.canvas,
       body: SafeArea(
@@ -283,13 +406,13 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                   child: Text(_isEditing ? 'Edit schedule' : 'New schedule',
                       textAlign: TextAlign.center, style: AppType.sans(15, weight: FontWeight.w600))),
               GestureDetector(
-                onTap: _canSave ? () => _save(repo) : null,
+                onTap: saveOk ? () => _save(repo) : null,
                 child: Container(
                   height: 32,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                      color: _canSave ? AppColors.green : AppColors.fillStrong,
+                      color: saveOk ? AppColors.green : AppColors.fillStrong,
                       borderRadius: BorderRadius.circular(10)),
                   child: _saving
                       ? const SizedBox(
@@ -298,7 +421,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                       : Text('Save',
                           style: AppType.sans(13,
                               weight: FontWeight.w600,
-                              color: _canSave ? AppColors.textOnInk : AppColors.textQuaternary)),
+                              color: saveOk ? AppColors.textOnInk : AppColors.textQuaternary)),
                 ),
               ),
             ]),
@@ -347,7 +470,8 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                         hintStyle: AppType.sans(13.5, color: AppColors.textQuaternary)),
                   )),
                   _divider(),
-                  _navRow(_isIncome ? 'To' : 'From', _subLabel(repo, _sourceSubId),
+                  _navRow(_isIncome ? 'To' : (_isExpense && _shared ? 'Pay from' : 'From'),
+                      _subLabel(repo, _sourceSubId),
                       () => _pickAccount(repo, isDest: false)),
                   if (_isTransfer) ...[
                     _divider(),
@@ -359,6 +483,10 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                         () => _pickTag(repo)),
                   ],
                 ]),
+                if (_isExpense) ...[
+                  const SizedBox(height: 14),
+                  _sharedCard(me, connections, conn, friendUid, split, remaining),
+                ],
                 const SizedBox(height: 14),
                 _card([
                   _navRow('Frequency', _intervalLabel(_interval), _pickInterval),
@@ -366,8 +494,10 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                     _divider(),
                     _navRow('Day of month', _ordinal(_anchorDay), _pickDay),
                   ],
-                  _divider(),
-                  _modeRow(),
+                  if (!(_isExpense && _shared)) ...[
+                    _divider(),
+                    _modeRow(),
+                  ],
                 ]),
               ],
             ),
@@ -448,6 +578,197 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
           ),
         ]),
       );
+
+  Widget _sharedCard(SharedUser? me, List<Connection> connections, Connection? conn,
+      String? friendUid, SplitResult? split, int remaining) {
+    final canShare = me != null && connections.isNotEmpty;
+    final children = <Widget>[
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Split with a friend', style: AppType.sans(13.5, weight: FontWeight.w500)),
+              const SizedBox(height: 2),
+              Text(
+                  canShare
+                      ? 'Each entry is booked as a shared expense.'
+                      : 'Add a friend in Friends to split recurring expenses.',
+                  style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary)),
+            ]),
+          ),
+          Switch.adaptive(
+            key: const Key('shared-toggle'),
+            value: _shared && canShare,
+            activeTrackColor: AppColors.green,
+            onChanged: canShare
+                ? (v) => setState(() {
+                      _shared = v;
+                      if (v && _connectionId == null && connections.length == 1) {
+                        _connectionId = connections.first.id;
+                      }
+                    })
+                : null,
+          ),
+        ]),
+      ),
+    ];
+
+    if (_shared && canShare) {
+      children.add(_divider());
+      final friendName = conn == null || friendUid == null ? 'Choose friend' : conn.displayName(friendUid);
+      children.add(_navRow('With', friendName, () => _pickFriend(me, connections)));
+      if (conn != null && friendUid != null) {
+        children.add(_divider());
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          child: _methodControl(),
+        ));
+        children.add(_splitRow('You', me.uid, split, _exactMe, () => _weightMe,
+            (v) => setState(() => _weightMe = v),
+            included: _payerIncluded));
+        children.add(_divider());
+        children.add(_splitRow(friendName, friendUid, split, _exactFriend,
+            () => _weightFriend, (v) => setState(() => _weightFriend = v),
+            included: true));
+        children.add(_divider());
+        children.add(SwitchListTile(
+          value: !_payerIncluded,
+          activeThumbColor: AppColors.green,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+          title: Text("I'm not part of this",
+              style: AppType.sans(13, color: AppColors.textSecondary)),
+          onChanged: (v) => setState(() => _payerIncluded = !v),
+        ));
+        final footer = _splitFooter(split, me.uid, remaining);
+        if (footer != null) {
+          children.add(Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
+            child: Text(footer.$1, style: AppType.sans(11.5, color: footer.$2)),
+          ));
+        }
+      }
+    }
+    return _card(children);
+  }
+
+  Widget _methodControl() => Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+            color: AppColors.fillStrong, borderRadius: BorderRadius.circular(Radii.button)),
+        child: Row(children: [
+          for (final m in SplitMethod.values)
+            Expanded(
+              child: GestureDetector(
+                onTap: () => setState(() => _splitMethod = m),
+                child: Container(
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _splitMethod == m ? AppColors.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Text(m.label,
+                      style: AppType.sans(12.5,
+                          weight: FontWeight.w500,
+                          color: _splitMethod == m
+                              ? AppColors.textPrimary
+                              : AppColors.textSecondary)),
+                ),
+              ),
+            ),
+        ]),
+      );
+
+  Widget _splitRow(String name, String uid, SplitResult? split, TextEditingController exactCtrl,
+      int Function() weight, ValueChanged<int> setWeight, {required bool included}) {
+    final share = included ? (split?.shares[uid] ?? 0) : 0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(children: [
+        Expanded(child: Text(name, style: AppType.sans(13.5, weight: FontWeight.w500))),
+        if (!included)
+          Text('Not included', style: AppType.sans(12, color: AppColors.textQuaternary))
+        else if (_splitMethod == SplitMethod.exact)
+          SizedBox(
+            width: 104,
+            child: TextField(
+              controller: exactCtrl,
+              onChanged: (_) => setState(() {}),
+              textAlign: TextAlign.right,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+              style: AppType.sans(13.5, weight: FontWeight.w600, numeric: true),
+              cursorColor: AppColors.green,
+              decoration: InputDecoration(
+                isDense: true,
+                prefixText: '₹',
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(9),
+                    borderSide: const BorderSide(color: AppColors.hairline)),
+              ),
+            ),
+          )
+        else if (_splitMethod == SplitMethod.ratio)
+          Row(children: [
+            _stepBtn('−', () => setWeight((weight() - 1).clamp(1, 999))),
+            SizedBox(width: 30,
+                child: Text('${weight()}',
+                    textAlign: TextAlign.center,
+                    style: AppType.sans(13.5, weight: FontWeight.w600, numeric: true))),
+            _stepBtn('+', () => setWeight((weight() + 1).clamp(1, 999))),
+            const SizedBox(width: 10),
+            SizedBox(width: 78,
+                child: Text(MoneyFormatter.magnitude(Money(share)),
+                    textAlign: TextAlign.right,
+                    style: AppType.sans(13.5, weight: FontWeight.w600, numeric: true))),
+          ])
+        else
+          Text(MoneyFormatter.magnitude(Money(share)),
+              style: AppType.sans(14, weight: FontWeight.w600, numeric: true)),
+      ]),
+    );
+  }
+
+  Widget _stepBtn(String glyph, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 26, height: 26,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(8)),
+          child: Text(glyph, style: AppType.sans(15, weight: FontWeight.w600)),
+        ),
+      );
+
+  /// Footer message + colour: unassigned/over for exact, else the rounding note.
+  (String, Color)? _splitFooter(SplitResult? split, String meUid, int remaining) {
+    if (split == null) return null;
+    if (_splitMethod == SplitMethod.exact && remaining != 0) {
+      final r = Money(remaining.abs());
+      return (remaining > 0
+          ? '${MoneyFormatter.magnitude(r)} left to assign'
+          : '${MoneyFormatter.magnitude(r)} over', AppColors.amber);
+    }
+    if (split.remainderMinor != 0) {
+      final r = Money(split.remainderMinor.abs());
+      final who = split.remainderUid == meUid ? 'your' : "the friend's";
+      return ('Rounding: +${MoneyFormatter.magnitude(r)} added to $who share',
+          AppColors.textTertiary);
+    }
+    return null;
+  }
+
+  Future<void> _pickFriend(SharedUser me, List<Connection> connections) async {
+    final picked = await showPickerSheet(context,
+        title: 'Split with',
+        searchHint: 'Search friends',
+        items: [
+          for (final c in connections)
+            PickerItem(id: c.id, label: c.displayName(c.otherUid(me.uid))),
+        ],
+        selectedId: _connectionId);
+    if (picked != null) setState(() => _connectionId = picked);
+  }
 
   static String _intervalLabel(RecurringInterval i) => switch (i) {
         RecurringInterval.daily => 'Daily',

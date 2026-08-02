@@ -15,6 +15,16 @@ abstract interface class RecurringCatchupGateway {
   /// Creates [txn], applying its sub-account balance deltas atomically.
   Future<void> createTransaction(LedgerTransaction txn);
 
+  /// Generates the shared expense a shared [rule] owes for [date], under the
+  /// deterministic [sharedExpenseId] (so re-runs converge, not duplicate). The
+  /// implementation recomputes per-participant shares and writes the SE doc plus
+  /// the payer's `t_se_<sharedExpenseId>` ledger entry.
+  Future<void> createSharedOccurrence(
+    RecurringRule rule,
+    String sharedExpenseId,
+    DateTime date,
+  );
+
   /// Advances the rule's `lastGeneratedAt` + `nextOccurrence`.
   Future<void> markRuleGenerated(
     String ruleId, {
@@ -134,10 +144,19 @@ class RecurringCatchupService {
       var created = 0;
       DateTime? lastGenerated;
       for (final date in due) {
-        final id = occurrenceTransactionId(rule.id, date);
+        // Shared rules generate a shared expense keyed on `t_se_<id>`; personal
+        // rules a plain entry keyed on `t_<id>`. Distinct id spaces, same guard.
+        final id = rule.isShared
+            ? sharedOccurrenceTxnId(rule.id, date)
+            : occurrenceTransactionId(rule.id, date);
         lastGenerated = date; // watermark advances even over already-present ids
         if (await gateway.transactionExists(id)) continue; // idempotent
-        await gateway.createTransaction(_transactionFor(rule, id, date));
+        if (rule.isShared) {
+          await gateway.createSharedOccurrence(
+              rule, sharedOccurrenceId(rule.id, date), date);
+        } else {
+          await gateway.createTransaction(_transactionFor(rule, id, date));
+        }
         created++;
       }
       // Advance the rule watermark to the last date we accounted for, so the
@@ -223,6 +242,9 @@ List<ReviewOccurrence> reviewQueue(
   for (final rule in rules) {
     if (rule.mode != RecurringMode.reviewBeforeAdding) continue;
     if (rule.state != RecurringState.enabled) continue;
+    // Shared rules are automatic-only; the review card would create a plain
+    // personal entry, not a shared expense. Never surface them here.
+    if (rule.isShared) continue;
     for (final date in plannedOccurrences(rule, today)) {
       if (existingTxnIds.contains(occurrenceTransactionId(rule.id, date))) {
         continue;
