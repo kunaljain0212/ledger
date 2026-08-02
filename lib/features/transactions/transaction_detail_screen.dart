@@ -219,8 +219,11 @@ class TransactionDetailScreen extends ConsumerWidget {
             : null,
         child: Row(children: [
           Text(k, style: AppType.sans(12.5, color: AppColors.textTertiary)),
-          const Spacer(),
-          Flexible(
+          const SizedBox(width: 12),
+          // Takes all remaining width so every value right-aligns to the same
+          // edge (a Spacer here would split the free space and pull short
+          // values inward).
+          Expanded(
             child: Text(v,
                 textAlign: TextAlign.right,
                 style: AppType.sans(13, weight: FontWeight.w500)),
