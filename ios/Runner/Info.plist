@@ -4,6 +4,21 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.kunal.ledger.widget</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>homeWidget</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ledger uses the microphone so you can add a transaction by speaking it.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Ledger turns what you say into a draft transaction for you to review.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

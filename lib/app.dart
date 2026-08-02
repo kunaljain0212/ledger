@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:home_widget/home_widget.dart';
 
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
@@ -38,6 +39,15 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Home-screen widget taps arrive as a Uri (e.g. homeWidget://voice) — both
+    // on cold launch and while running. Route them into the app.
+    HomeWidget.initiallyLaunchedFromHomeWidget().then(_onWidgetLaunch);
+    HomeWidget.widgetClicked.listen(_onWidgetLaunch);
+  }
+
+  void _onWidgetLaunch(Uri? uri) {
+    if (uri == null || !mounted) return;
+    if ('${uri.host}${uri.path}'.contains('voice')) _router.push('/voice');
   }
 
   @override
