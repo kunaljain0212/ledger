@@ -172,8 +172,15 @@ class StatisticsScreen extends ConsumerWidget {
                   Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                     Text('Total utilisation',
                         style: AppType.sans(12.5, color: AppColors.textSecondary)),
-                    Text('${stats.cardUtilPct}% of ${MoneyFormatter.magnitude(Money(stats.cardLimitMinor))}',
-                        style: AppType.sans(13, weight: FontWeight.w600, numeric: true)),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '${stats.cardUtilPct}% of ${MoneyFormatter.magnitude(Money(stats.cardLimitMinor))}',
+                        textAlign: TextAlign.right,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.sans(13, weight: FontWeight.w600, numeric: true),
+                      ),
+                    ),
                   ]),
                   const SizedBox(height: 9),
                   ClipRRect(

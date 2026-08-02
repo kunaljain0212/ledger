@@ -790,7 +790,7 @@ class _FriendsCard extends ConsumerWidget {
 
   Widget _col(String label, Money m, Color color) => Expanded(
         child: Padding(
-          padding: const EdgeInsets.only(right: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label,
                 style: AppType.sans(11, color: AppColors.textSecondary, weight: FontWeight.w500)),
