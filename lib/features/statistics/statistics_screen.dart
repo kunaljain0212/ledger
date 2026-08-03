@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/money/money.dart';
 import '../../core/money/money_formatter.dart';
@@ -10,6 +11,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
+import '../transactions/transactions_screen.dart';
 import 'chart_tooltip.dart';
 
 /// Statistics — explains where money went and whether net worth is growing,
@@ -17,7 +19,14 @@ import 'chart_tooltip.dart';
 /// figures). Analytics exclude transfers and corrections; every chart has a
 /// text summary so colour is never the only signal.
 class StatisticsScreen extends ConsumerWidget {
-  const StatisticsScreen({super.key});
+  const StatisticsScreen({
+    super.key,
+    this.onOpenActivity,
+    this.onOpenCreditCards,
+  });
+
+  final ValueChanged<ActivityViewRequest>? onOpenActivity;
+  final VoidCallback? onOpenCreditCards;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -102,7 +111,9 @@ class StatisticsScreen extends ConsumerWidget {
                           total: stats.spendTotalMinor,
                           maxVal: maxTag,
                           hidden: hidden,
-                          color: Color(b.colorArgb)),
+                          color: Color(b.colorArgb),
+                          onTap: () => onOpenActivity?.call(ActivityViewRequest(
+                              tagIds: b.tagIds, tagLabel: b.label))),
                       if (b != stats.tagSpends.last) const SizedBox(height: 13),
                     ],
                   ]),
@@ -136,13 +147,15 @@ class StatisticsScreen extends ConsumerWidget {
                   padding: EdgeInsets.zero,
                   child: Column(children: [
                     for (final (i, t) in stats.largest.indexed)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        decoration: i < stats.largest.length - 1
-                            ? const BoxDecoration(
-                                border: Border(bottom: BorderSide(color: AppColors.hairline)))
-                            : null,
-                        child: Row(children: [
+                      InkWell(
+                        onTap: () => context.push('/txn/${t.id}'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: i < stats.largest.length - 1
+                              ? const BoxDecoration(
+                                  border: Border(bottom: BorderSide(color: AppColors.hairline)))
+                              : null,
+                          child: Row(children: [
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(t.title, style: AppType.sans(13, weight: FontWeight.w500)),
@@ -159,7 +172,8 @@ class StatisticsScreen extends ConsumerWidget {
                               Money(t.analyticsMinor, currency: t.currency),
                               key: Key('largestExpenseAmount_${t.id}'),
                               sign: SignMode.none, hidden: hidden, style: AppType.amount),
-                        ]),
+                          ]),
+                        ),
                       ),
                   ]),
                 ),
@@ -171,9 +185,12 @@ class StatisticsScreen extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const SectionHeader('Credit cards'),
-              SurfaceCard(
-                padding: const EdgeInsets.all(15),
-                child: Column(children: [
+              InkWell(
+                onTap: onOpenCreditCards,
+                borderRadius: BorderRadius.circular(Radii.card),
+                child: SurfaceCard(
+                  padding: const EdgeInsets.all(15),
+                  child: Column(children: [
                   Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                     Text('Total utilisation',
                         style: AppType.sans(12.5, color: AppColors.textSecondary)),
@@ -197,7 +214,8 @@ class StatisticsScreen extends ConsumerWidget {
                       color: AppColors.amber,
                     ),
                   ),
-                ]),
+                  ]),
+                ),
               ),
             ]),
           ),
@@ -675,18 +693,23 @@ class _TagBar extends StatelessWidget {
       required this.total,
       required this.maxVal,
       required this.hidden,
-      required this.color});
+      required this.color,
+      this.onTap});
   final String label;
   final int amount;
   final int total;
   final int maxVal;
   final bool hidden;
   final Color color;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final pct = total == 0 ? 0 : (amount / total * 100).round();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
@@ -710,6 +733,7 @@ class _TagBar extends StatelessWidget {
           color: color,
         ),
       ),
-    ]);
+      ]),
+    );
   }
 }

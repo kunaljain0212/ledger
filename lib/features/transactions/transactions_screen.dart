@@ -17,6 +17,20 @@ import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
 
+/// A filter handoff used when another dashboard opens the Activity tab.
+/// A null tag id represents uncategorized transactions.
+class ActivityViewRequest {
+  const ActivityViewRequest({
+    this.kindFilter = 'All',
+    this.tagIds,
+    this.tagLabel,
+  });
+
+  final String kindFilter;
+  final Set<String?>? tagIds;
+  final String? tagLabel;
+}
+
 /// Advanced filters chosen in the filter sheet. Null fields are inactive.
 class _TxnFilters {
   const _TxnFilters({
@@ -55,7 +69,9 @@ class _TxnFilters {
 /// Searchable, filterable ledger. The monthly header excludes transfers and
 /// adjustments from the in/out totals.
 class TransactionsScreen extends ConsumerStatefulWidget {
-  const TransactionsScreen({super.key});
+  const TransactionsScreen({super.key, this.request = const ActivityViewRequest()});
+
+  final ActivityViewRequest request;
 
   @override
   ConsumerState<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -63,7 +79,9 @@ class TransactionsScreen extends ConsumerStatefulWidget {
 
 class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   static const _filters = ['All', 'Expenses', 'Income', 'Transfers', 'Refunds', 'Settlements'];
-  String _filter = 'All';
+  late String _filter = widget.request.kindFilter;
+  late Set<String?>? _linkedTagIds = widget.request.tagIds;
+  late String? _linkedTagLabel = widget.request.tagLabel;
   bool _searching = false;
   String _query = '';
   bool _oldestFirst = false;
@@ -102,6 +120,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   /// Applies the advanced filter-sheet criteria.
   bool _matchesAdvanced(LedgerTransaction t) {
     final f = _adv;
+    if (_linkedTagIds != null && !_linkedTagIds!.contains(t.tagId)) return false;
     if (f.range != null) {
       final day = DateTime(t.date.year, t.date.month, t.date.day);
       final start = DateTime(f.range!.start.year, f.range!.start.month, f.range!.start.day);
@@ -166,7 +185,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   /// Removable chips describing the active advanced filters.
   List<Widget> _activeFilterChips(LedgerRepository repo) {
-    if (_adv.isEmpty) return const [];
+    if (_adv.isEmpty && _linkedTagIds == null) return const [];
     final chips = <Widget>[];
     void chip(String label, VoidCallback onRemove) {
       chips.add(_RemovableChip(label: label, onRemove: onRemove));
@@ -185,6 +204,12 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       chip(repo.tagById(_adv.tagId!)?.name ?? 'Tag',
           () => setState(() => _adv = _adv.copyWith(tagId: () => null)));
     }
+    if (_linkedTagIds != null) {
+      chip(_linkedTagLabel ?? 'Tags', () => setState(() {
+            _linkedTagIds = null;
+            _linkedTagLabel = null;
+          }));
+    }
     if (_adv.minMinor != null) {
       chip('≥ ${MoneyFormatter.magnitude(Money(_adv.minMinor!))}',
           () => setState(() => _adv = _adv.copyWith(minMinor: () => null)));
@@ -194,7 +219,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           () => setState(() => _adv = _adv.copyWith(maxMinor: () => null)));
     }
     chips.add(GestureDetector(
-      onTap: () => setState(() => _adv = const _TxnFilters()),
+      onTap: () => setState(() {
+        _adv = const _TxnFilters();
+        _linkedTagIds = null;
+        _linkedTagLabel = null;
+      }),
       child: Container(
         height: 28,
         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -281,7 +310,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                         onTap: () => setState(() => _filter = _filters[i])),
                   ),
                 ),
-                if (!_adv.isEmpty) ...[
+                if (!_adv.isEmpty || _linkedTagIds != null) ...[
                   const SizedBox(height: 8),
                   Wrap(spacing: 6, runSpacing: 6, children: _activeFilterChips(repo)),
                 ],
@@ -311,7 +340,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                                       strokeWidth: 2, color: AppColors.green)),
                             )
                           : Text(
-                              _query.isNotEmpty || !_adv.isEmpty
+                              _query.isNotEmpty || !_adv.isEmpty || _linkedTagIds != null
                                   ? 'No transactions match your filters.'
                                   : 'No transactions yet.',
                               style: AppType.sans(12.5, color: AppColors.textTertiary))),

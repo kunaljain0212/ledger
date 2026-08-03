@@ -13,8 +13,10 @@ import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/shared/balance_math.dart';
 import '../../domain/models/account.dart';
+import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/recurring_rule.dart';
 import '../transactions/add_transaction_screen.dart';
+import '../transactions/transactions_screen.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/transaction_row.dart';
@@ -22,11 +24,18 @@ import '../../widgets/transaction_row.dart';
 /// Home dashboard — "where do I stand": net worth first, then flow, accounts,
 /// obligations, activity.
 class HomeScreen extends ConsumerWidget {
-  const HomeScreen({super.key, this.onOpenAccounts, this.onOpenStats, this.onOpenActivity});
+  const HomeScreen({
+    super.key,
+    this.onOpenAccounts,
+    this.onOpenCreditCards,
+    this.onOpenStats,
+    this.onOpenActivity,
+  });
 
   final VoidCallback? onOpenAccounts;
+  final VoidCallback? onOpenCreditCards;
   final VoidCallback? onOpenStats;
-  final VoidCallback? onOpenActivity;
+  final ValueChanged<ActivityViewRequest>? onOpenActivity;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -72,7 +81,12 @@ class HomeScreen extends ConsumerWidget {
             onMore: () => context.push('/more'),
           ),
           const SizedBox(height: Insets.lg),
-          _NetWorthCard(summary: summary, hidden: hidden),
+          _NetWorthCard(
+            summary: summary,
+            hidden: hidden,
+            onAssets: onOpenAccounts,
+            onCardDebt: onOpenCreditCards,
+          ),
           if (_overdue(repo) case final ov?) ...[
             const SizedBox(height: Insets.md),
             _OverdueBanner(
@@ -81,7 +95,15 @@ class HomeScreen extends ConsumerWidget {
           const SizedBox(height: Insets.lg),
           const _QuickActions(),
           const SizedBox(height: Insets.section),
-          _ThisMonth(summary: summary, hidden: hidden, onStats: onOpenStats),
+          _ThisMonth(
+            summary: summary,
+            hidden: hidden,
+            onStats: onOpenStats,
+            onIncome: () => onOpenActivity?.call(
+                const ActivityViewRequest(kindFilter: 'Income')),
+            onSpending: () => onOpenActivity?.call(
+                const ActivityViewRequest(kindFilter: 'Expenses')),
+          ),
           const _FriendsCard(),
           const SizedBox(height: Insets.section),
           _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
@@ -90,7 +112,12 @@ class HomeScreen extends ConsumerWidget {
             _ComingUp(repo: repo, items: _upcoming(repo), hidden: hidden),
           ],
           const SizedBox(height: Insets.section),
-          _Recent(repo: repo, hidden: hidden, transactions: recent, onHistory: onOpenActivity),
+          _Recent(
+            repo: repo,
+            hidden: hidden,
+            transactions: recent,
+            onHistory: () => onOpenActivity?.call(const ActivityViewRequest()),
+          ),
         ],
       ),
     );
@@ -174,9 +201,16 @@ class _IconSquare extends StatelessWidget {
 }
 
 class _NetWorthCard extends StatelessWidget {
-  const _NetWorthCard({required this.summary, required this.hidden});
+  const _NetWorthCard({
+    required this.summary,
+    required this.hidden,
+    this.onAssets,
+    this.onCardDebt,
+  });
   final NetWorthSummary summary;
   final bool hidden;
+  final VoidCallback? onAssets;
+  final VoidCallback? onCardDebt;
 
   @override
   Widget build(BuildContext context) {
@@ -243,6 +277,7 @@ class _NetWorthCard extends StatelessWidget {
               Expanded(
                   child: _MiniStat(
                       label: 'ASSETS',
+                      onTap: onAssets,
                       child: MoneyText(summary.assets,
                           hidden: hidden,
                           color: AppColors.textOnInk,
@@ -251,6 +286,7 @@ class _NetWorthCard extends StatelessWidget {
               Expanded(
                   child: _MiniStat(
                       label: 'CARD DEBT',
+                      onTap: onCardDebt,
                       child: MoneyText(-summary.liabilities,
                           hidden: hidden,
                           color: AppColors.terracottaOnInk,
@@ -264,13 +300,17 @@ class _NetWorthCard extends StatelessWidget {
 }
 
 class _MiniStat extends StatelessWidget {
-  const _MiniStat({required this.label, required this.child});
+  const _MiniStat({required this.label, required this.child, this.onTap});
   final String label;
   final Widget child;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(13),
+      child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: .06),
@@ -284,6 +324,7 @@ class _MiniStat extends StatelessWidget {
         const SizedBox(height: 6),
         child,
       ]),
+      ),
     );
   }
 }
@@ -426,10 +467,18 @@ class _QuickActions extends StatelessWidget {
 }
 
 class _ThisMonth extends StatelessWidget {
-  const _ThisMonth({required this.summary, required this.hidden, this.onStats});
+  const _ThisMonth({
+    required this.summary,
+    required this.hidden,
+    this.onStats,
+    this.onIncome,
+    this.onSpending,
+  });
   final NetWorthSummary summary;
   final bool hidden;
   final VoidCallback? onStats;
+  final VoidCallback? onIncome;
+  final VoidCallback? onSpending;
 
   @override
   Widget build(BuildContext context) {
@@ -445,20 +494,28 @@ class _ThisMonth extends StatelessWidget {
           child: Column(children: [
             Row(children: [
               Expanded(
-                  child: _Flow(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: _Flow(
                       dot: AppColors.green,
                       label: 'Income',
+                      onTap: onIncome,
                       child: MoneyText(summary.monthIncome,
                           hidden: hidden,
-                          style: AppType.sans(17, weight: FontWeight.w600, numeric: true)))),
+                          style: AppType.sans(17, weight: FontWeight.w600, numeric: true))),
+                  )),
               Container(width: 1, height: 34, color: AppColors.hairline),
               Expanded(
-                  child: _Flow(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: _Flow(
                       dot: AppColors.terracotta,
                       label: 'Spending',
+                      onTap: onSpending,
                       child: MoneyText(summary.monthSpending,
                           hidden: hidden,
-                          style: AppType.sans(17, weight: FontWeight.w600, numeric: true)))),
+                          style: AppType.sans(17, weight: FontWeight.w600, numeric: true))),
+                  )),
             ]),
             const SizedBox(height: 14),
             ClipRRect(
@@ -499,14 +556,18 @@ class _ThisMonth extends StatelessWidget {
 }
 
 class _Flow extends StatelessWidget {
-  const _Flow({required this.dot, required this.label, required this.child});
+  const _Flow({required this.dot, required this.label, required this.child, this.onTap});
   final Color dot;
   final String label;
   final Widget child;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(
             width: 8,
@@ -517,7 +578,8 @@ class _Flow extends StatelessWidget {
       ]),
       const SizedBox(height: 5),
       child,
-    ]);
+      ]),
+    );
   }
 }
 
@@ -645,7 +707,7 @@ class _ComingUp extends StatelessWidget {
                 r.mode == RecurringMode.reviewBeforeAdding;
             final d = r.nextOccurrence;
             return GestureDetector(
-              onTap: () => context.push('/recurring'),
+              onTap: () => context.push('/recurring/edit', extra: r),
               child: SurfaceCard(
                 color: attention ? AppColors.amberTintBg : AppColors.surface,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -695,7 +757,7 @@ class _Recent extends StatelessWidget {
       this.onHistory});
   final LedgerRepository repo;
   final bool hidden;
-  final List transactions;
+  final List<LedgerTransaction> transactions;
   final VoidCallback? onHistory;
 
   @override
@@ -713,10 +775,7 @@ class _Recent extends StatelessWidget {
                 transactions[i],
                 hidden: hidden,
                 onTap: () => context.push('/txn/${transactions[i].id}'),
-                flag: transactions[i].sharedExpenseId != null &&
-                        transactions[i].kind == TransactionKind.expense
-                    ? 'Shared'
-                    : null,
+                flag: _flagFor(transactions[i]),
                 meta: transactionMeta(
                     transactions[i], repo.tagById(transactions[i].tagId)?.name),
                 divider: i < transactions.length - 1,
@@ -725,6 +784,16 @@ class _Recent extends StatelessWidget {
         ),
       ]),
     );
+  }
+
+  String? _flagFor(LedgerTransaction transaction) {
+    if (transaction.kind == TransactionKind.refund) return 'Refund';
+    if (transaction.kind == TransactionKind.adjustment) return 'Not income';
+    if (transaction.sharedExpenseId != null &&
+        transaction.kind == TransactionKind.expense) {
+      return 'Shared';
+    }
+    return null;
   }
 }
 

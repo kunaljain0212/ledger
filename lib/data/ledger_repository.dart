@@ -229,10 +229,11 @@ class NetWorthSummary {
 
 /// A ranked spending slice for the statistics tag breakdown.
 class TagSpend {
-  const TagSpend(this.label, this.minor, this.colorArgb);
+  const TagSpend(this.label, this.minor, this.colorArgb, this.tagIds);
   final String label;
   final int minor;
   final int colorArgb;
+  final Set<String?> tagIds;
 }
 
 /// One month's in/out totals for the income-vs-spending chart.
@@ -311,19 +312,24 @@ class Statistics {
       ..sort((a, b) => b.value.compareTo(a.value));
     final tagSpends = <TagSpend>[];
     var otherTotal = 0, otherCount = 0;
+    final otherTagIds = <String?>{};
     for (var i = 0; i < ranked.length; i++) {
       if (i < 5) {
         final label = ranked[i].key == '_uncat'
             ? 'Uncategorized'
             : (repo.tagById(ranked[i].key)?.name ?? 'Uncategorized');
-        tagSpends.add(TagSpend(label, ranked[i].value, _palette[i % _palette.length]));
+        tagSpends.add(TagSpend(label, ranked[i].value,
+            _palette[i % _palette.length],
+            {ranked[i].key == '_uncat' ? null : ranked[i].key}));
       } else {
         otherTotal += ranked[i].value;
         otherCount++;
+        otherTagIds.add(ranked[i].key == '_uncat' ? null : ranked[i].key);
       }
     }
     if (otherCount > 0) {
-      tagSpends.add(TagSpend('Other · $otherCount tags', otherTotal, 0xFF8A8D84));
+      tagSpends.add(TagSpend(
+          'Other · $otherCount tags', otherTotal, 0xFF8A8D84, otherTagIds));
     }
 
     // Income vs spending for the trailing 6 months.

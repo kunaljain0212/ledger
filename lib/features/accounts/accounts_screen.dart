@@ -18,7 +18,9 @@ import '../../widgets/money_text.dart';
 /// Grouped inventory of every place money or debt sits. Group subtotals never
 /// mix assets with liabilities.
 class AccountsScreen extends ConsumerStatefulWidget {
-  const AccountsScreen({super.key});
+  const AccountsScreen({super.key, this.initialFilter = 'All'});
+
+  final String initialFilter;
 
   @override
   ConsumerState<AccountsScreen> createState() => _AccountsScreenState();
@@ -26,7 +28,7 @@ class AccountsScreen extends ConsumerStatefulWidget {
 
 class _AccountsScreenState extends ConsumerState<AccountsScreen> {
   static const _filters = ['All', 'Bank & cash', 'Investments', 'Credit cards'];
-  String _filter = 'All';
+  late String _filter = widget.initialFilter;
   String _query = '';
   final _searchCtrl = TextEditingController();
 

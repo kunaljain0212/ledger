@@ -206,6 +206,65 @@ void main() {
     expect(find.text('Electricity Bill'), findsNothing);
   });
 
+  testWidgets('Activity opens with dashboard kind and tag filters', (tester) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_host(const TransactionsScreen(
+      key: ValueKey('income-activity'),
+      request: ActivityViewRequest(kindFilter: 'Income'),
+    )));
+    expect(find.text('July salary'), findsOneWidget);
+    expect(find.text('Uber to office'), findsNothing);
+
+    await tester.pumpWidget(_host(TransactionsScreen(
+      key: const ValueKey('tag-activity'),
+      request: ActivityViewRequest(
+        tagIds: {SampleData.transactions.first.tagId},
+        tagLabel: 'Groceries',
+      ),
+    )));
+    expect(find.text('Groceries'), findsWidgets);
+    expect(find.text('BigBasket Groceries'), findsOneWidget);
+    expect(find.text('Uber to office'), findsNothing);
+  });
+
+  testWidgets('Home marks balance corrections as not income', (tester) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final adjustment = LedgerTransaction(
+      id: 'latest_adjustment',
+      kind: TransactionKind.adjustment,
+      title: 'Savings balance correction',
+      amountMinor: 32000,
+      date: DateTime(2027, 1, 1),
+      destination: const AccountRef(
+        accountId: 'hdfc',
+        subAccountId: 'hdfc_sav',
+        label: 'HDFC Bank · Savings',
+      ),
+    );
+    final data = LedgerData.sample().copyWith(transactions: [
+      adjustment,
+      ...SampleData.transactions,
+    ]);
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ledgerRepositoryProvider.overrideWithValue(InMemoryLedgerRepository(data)),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: HomeScreen()),
+      ),
+    ));
+
+    expect(find.text('Savings balance correction'), findsOneWidget);
+    expect(find.text('NOT INCOME'), findsOneWidget);
+  });
+
   testWidgets('Set-passcode screen renders the new-code stage', (tester) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;

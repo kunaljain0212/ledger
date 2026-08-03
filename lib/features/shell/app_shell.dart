@@ -20,20 +20,47 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   // `--dart-define=TAB=<0..3>` selects the initial tab for debug screenshots.
   int _index = const int.fromEnvironment('TAB', defaultValue: 0);
+  int _accountsRevision = 0;
+  int _activityRevision = 0;
+  String _accountsFilter = 'All';
+  ActivityViewRequest _activityRequest = const ActivityViewRequest();
 
   void _go(int i) => setState(() => _index = i);
+
+  void _openAccounts([String filter = 'All']) => setState(() {
+        _accountsFilter = filter;
+        _accountsRevision++;
+        _index = 1;
+      });
+
+  void _openActivity([ActivityViewRequest request = const ActivityViewRequest()]) =>
+      setState(() {
+        _activityRequest = request;
+        _activityRevision++;
+        _index = 3;
+      });
 
   @override
   Widget build(BuildContext context) {
     final pages = [
       HomeScreen(
-        onOpenAccounts: () => _go(1),
+        onOpenAccounts: _openAccounts,
+        onOpenCreditCards: () => _openAccounts('Credit cards'),
         onOpenStats: () => _go(2),
-        onOpenActivity: () => _go(3),
+        onOpenActivity: _openActivity,
       ),
-      const AccountsScreen(),
-      const StatisticsScreen(),
-      const TransactionsScreen(),
+      AccountsScreen(
+        key: ValueKey('accounts-$_accountsRevision'),
+        initialFilter: _accountsFilter,
+      ),
+      StatisticsScreen(
+        onOpenActivity: _openActivity,
+        onOpenCreditCards: () => _openAccounts('Credit cards'),
+      ),
+      TransactionsScreen(
+        key: ValueKey('activity-$_activityRevision'),
+        request: _activityRequest,
+      ),
     ];
 
     return Scaffold(
