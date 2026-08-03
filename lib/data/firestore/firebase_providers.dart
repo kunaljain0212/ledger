@@ -193,6 +193,26 @@ final ledgerSyncProvider = Provider<void>((ref) {
   });
 });
 
+/// A Ref-backed handle so widgets (which only hold a `WidgetRef`) can trigger a
+/// fresh catch-up pass — e.g. on app resume after the calendar day rolled over,
+/// which the once-per-cold-start [ledgerSyncProvider] path would otherwise miss.
+final catchupRunnerProvider = Provider<CatchupRunner>(CatchupRunner.new);
+
+class CatchupRunner {
+  const CatchupRunner(this.ref);
+  final Ref ref;
+
+  /// Re-runs recurring + statement catch-up, then reschedules notifications.
+  /// Idempotent — safe to call repeatedly; already-generated occurrences skip.
+  Future<void> run() async {
+    await Future.wait<Object?>([
+      runRecurringCatchup(ref).catchError((_) => CatchupReport.empty),
+      runStatementCatchup(ref).catchError((_) => StatementCatchupReport.empty),
+    ]);
+    await rescheduleLedgerNotifications(ref).catchError((_) {});
+  }
+}
+
 /// Runs a single recurring catch-up pass for the signed-in user. Reads the
 /// current rules + sub-accounts from the loaded snapshot, generates every due
 /// occurrence idempotently, and advances each rule's watermark. Returns an empty
@@ -218,6 +238,7 @@ Future<CatchupReport> runRecurringCatchup(Ref ref, {DateTime? now}) async {
     liveSubAccountIds: liveSubAccountIds,
     today: recurrenceToday(now),
   );
+  ref.read(lastCatchupReportProvider.notifier).state = report;
   if (kDebugMode) {
     debugPrint('[Ledger] recurring catch-up: $report');
   }

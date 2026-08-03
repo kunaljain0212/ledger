@@ -3,6 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/recurrence.dart';
 import 'ledger_data.dart';
 import 'ledger_repository.dart';
+import 'recurring_catchup.dart';
+
+/// The most recent client-side recurring catch-up result, or null before the
+/// first run this session. The Recurring screen reads its [CatchupReport.problems]
+/// to surface otherwise-silent generation failures.
+final lastCatchupReportProvider = StateProvider<CatchupReport?>((_) => null);
 
 /// The month the dashboard/statistics summarise: the first day of the current
 /// month, derived from the same Asia/Kolkata calendar-date logic as

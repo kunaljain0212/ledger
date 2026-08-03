@@ -26,19 +26,30 @@ class FakeCatchupGateway implements RecurringCatchupGateway {
   }
 
   /// Recorded shared-occurrence generations: (ruleId, sharedExpenseId, date).
-  final List<({String ruleId, String sharedExpenseId, DateTime date})> sharedCreated = [];
+  final List<({String ruleId, String sharedExpenseId, DateTime date})>
+  sharedCreated = [];
 
   @override
   Future<void> createSharedOccurrence(
-      RecurringRule rule, String sharedExpenseId, DateTime date) async {
-    sharedCreated.add((ruleId: rule.id, sharedExpenseId: sharedExpenseId, date: date));
+    RecurringRule rule,
+    String sharedExpenseId,
+    DateTime date,
+  ) async {
+    sharedCreated.add((
+      ruleId: rule.id,
+      sharedExpenseId: sharedExpenseId,
+      date: date,
+    ));
     // Mark the payer entry present, mirroring the real gateway's `t_se_<id>`.
     existing.add('t_se_$sharedExpenseId');
   }
 
   @override
-  Future<void> markRuleGenerated(String ruleId,
-      {required DateTime lastGeneratedAt, required DateTime nextOccurrence}) async {
+  Future<void> markRuleGenerated(
+    String ruleId, {
+    required DateTime lastGeneratedAt,
+    required DateTime nextOccurrence,
+  }) async {
     watermarks[ruleId] = (last: lastGeneratedAt, next: nextOccurrence);
   }
 }
@@ -60,36 +71,56 @@ RecurringRule _rule({
   String? connectionId,
   SplitMethod? splitMethod,
   List<SplitParticipant> splitParticipants = const [],
-}) =>
-    RecurringRule(
-      id: id,
-      kind: kind,
-      title: 'Rule $id',
-      amountMinor: 100000,
-      interval: interval,
-      anchorDay: anchorDay,
-      nextOccurrence: nextOccurrence,
-      lastGeneratedAt: lastGeneratedAt,
-      endDate: endDate,
-      mode: mode,
-      state: state,
-      source: source ?? _ref('sav'),
-      destination: destination,
-      connectionId: connectionId,
-      splitMethod: splitMethod,
-      splitParticipants: splitParticipants,
-    );
+}) => RecurringRule(
+  id: id,
+  kind: kind,
+  title: 'Rule $id',
+  amountMinor: 100000,
+  interval: interval,
+  anchorDay: anchorDay,
+  nextOccurrence: nextOccurrence,
+  lastGeneratedAt: lastGeneratedAt,
+  endDate: endDate,
+  mode: mode,
+  state: state,
+  source: source ?? _ref('sav'),
+  destination: destination,
+  connectionId: connectionId,
+  splitMethod: splitMethod,
+  splitParticipants: splitParticipants,
+);
 
 void main() {
   final today = DateTime(2026, 7, 27);
   const liveSubs = {'sav', 'fd', 'mf'};
 
+  test('catch-up problems expose typed reasons without raw error text', () {
+    const report = CatchupReport([
+      RuleCatchupResult('blocked', skipped: SkipReason.blockedAccount),
+      RuleCatchupResult(
+        'failed',
+        skipped: SkipReason.error,
+        error: 'Bad state: private detail',
+      ),
+      RuleCatchupResult('quiet', skipped: SkipReason.nothingDue),
+    ]);
+
+    expect(report.problems, [
+      (ruleId: 'blocked', reason: SkipReason.blockedAccount),
+      (ruleId: 'failed', reason: SkipReason.error),
+    ]);
+    expect(report.problems.toString(), isNot(contains('private detail')));
+  });
+
   group('plannedOccurrences', () {
     test('seeds from nextOccurrence when never generated', () {
       final rule = _rule(nextOccurrence: DateTime(2026, 5, 1), anchorDay: 1);
       final due = plannedOccurrences(rule, today);
-      expect(due.map(isoDate).toList(),
-          ['2026-05-01', '2026-06-01', '2026-07-01']);
+      expect(due.map(isoDate).toList(), [
+        '2026-05-01',
+        '2026-06-01',
+        '2026-07-01',
+      ]);
     });
 
     test('resumes strictly after lastGeneratedAt when present', () {
@@ -113,8 +144,10 @@ void main() {
         endDate: DateTime(2026, 6, 15),
         anchorDay: 1,
       );
-      expect(plannedOccurrences(rule, today).map(isoDate).toList(),
-          ['2026-05-01', '2026-06-01']);
+      expect(plannedOccurrences(rule, today).map(isoDate).toList(), [
+        '2026-05-01',
+        '2026-06-01',
+      ]);
     });
 
     test('custom intervals plan nothing (no computable schedule)', () {
@@ -128,26 +161,32 @@ void main() {
   });
 
   group('RecurringCatchupService.run', () {
-    test('creates the correct occurrences and advances the watermark', () async {
-      final gw = FakeCatchupGateway();
-      final rule = _rule(id: 'rent', nextOccurrence: DateTime(2026, 5, 1));
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+    test(
+      'creates the correct occurrences and advances the watermark',
+      () async {
+        final gw = FakeCatchupGateway();
+        final rule = _rule(id: 'rent', nextOccurrence: DateTime(2026, 5, 1));
+        final report = await RecurringCatchupService(
+          gw,
+        ).run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
 
-      expect(report.created, 3);
-      expect(gw.created.map((t) => t.id).toList(), [
-        't_rent_2026-05-01',
-        't_rent_2026-06-01',
-        't_rent_2026-07-01',
-      ]);
-      // Generated transactions carry provenance.
-      expect(gw.created.every((t) => t.creationSource == CreationSource.recurring),
-          isTrue);
-      expect(gw.created.every((t) => t.recurringRuleId == 'rent'), isTrue);
-      // Watermark advanced to last due + its next occurrence.
-      expect(isoDate(gw.watermarks['rent']!.last), '2026-07-01');
-      expect(isoDate(gw.watermarks['rent']!.next), '2026-08-01');
-    });
+        expect(report.created, 3);
+        expect(gw.created.map((t) => t.id).toList(), [
+          't_rent_2026-05-01',
+          't_rent_2026-06-01',
+          't_rent_2026-07-01',
+        ]);
+        // Generated transactions carry provenance.
+        expect(
+          gw.created.every((t) => t.creationSource == CreationSource.recurring),
+          isTrue,
+        );
+        expect(gw.created.every((t) => t.recurringRuleId == 'rent'), isTrue);
+        // Watermark advanced to last due + its next occurrence.
+        expect(isoDate(gw.watermarks['rent']!.last), '2026-07-01');
+        expect(isoDate(gw.watermarks['rent']!.next), '2026-08-01');
+      },
+    );
 
     test('is idempotent on re-run (nothing duplicated)', () async {
       final gw = FakeCatchupGateway();
@@ -157,8 +196,11 @@ void main() {
       await svc.run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
       final before = gw.created.length;
       // Second launch: same rule, but ids already exist → no new writes.
-      final second =
-          await svc.run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+      final second = await svc.run(
+        rules: [rule],
+        liveSubAccountIds: liveSubs,
+        today: today,
+      );
 
       expect(gw.created.length, before);
       expect(second.created, 0);
@@ -171,8 +213,9 @@ void main() {
         mode: RecurringMode.reviewBeforeAdding,
         nextOccurrence: DateTime(2026, 5, 1),
       );
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
 
       expect(gw.created, isEmpty);
       expect(report.results.single.skipped, SkipReason.reviewRequired);
@@ -181,16 +224,31 @@ void main() {
     test('skips paused / ended / attention rules', () async {
       final gw = FakeCatchupGateway();
       final rules = [
-        _rule(id: 'p', state: RecurringState.paused, nextOccurrence: DateTime(2026, 5, 1)),
-        _rule(id: 'e', state: RecurringState.ended, nextOccurrence: DateTime(2026, 5, 1)),
-        _rule(id: 'a', state: RecurringState.attention, nextOccurrence: DateTime(2026, 5, 1)),
+        _rule(
+          id: 'p',
+          state: RecurringState.paused,
+          nextOccurrence: DateTime(2026, 5, 1),
+        ),
+        _rule(
+          id: 'e',
+          state: RecurringState.ended,
+          nextOccurrence: DateTime(2026, 5, 1),
+        ),
+        _rule(
+          id: 'a',
+          state: RecurringState.attention,
+          nextOccurrence: DateTime(2026, 5, 1),
+        ),
       ];
-      final report = await RecurringCatchupService(gw)
-          .run(rules: rules, liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: rules, liveSubAccountIds: liveSubs, today: today);
 
       expect(gw.created, isEmpty);
-      expect(report.results.every((r) => r.skipped == SkipReason.notEnabled),
-          isTrue);
+      expect(
+        report.results.every((r) => r.skipped == SkipReason.notEnabled),
+        isTrue,
+      );
     });
 
     test('skips rules whose source/destination account is gone', () async {
@@ -200,29 +258,35 @@ void main() {
         source: _ref('archived_sub'), // not in liveSubs
         nextOccurrence: DateTime(2026, 5, 1),
       );
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
 
       expect(gw.created, isEmpty);
       expect(report.results.single.skipped, SkipReason.blockedAccount);
       expect(report.blockedRuleIds, ['maid']);
     });
 
-    test('picks up where a prior partial run left off (advances only after last)',
-        () async {
-      final gw = FakeCatchupGateway();
-      // Simulate May already generated on a previous device session.
-      gw.existing.add('t_rent_2026-05-01');
-      final rule = _rule(id: 'rent', nextOccurrence: DateTime(2026, 5, 1));
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+    test(
+      'picks up where a prior partial run left off (advances only after last)',
+      () async {
+        final gw = FakeCatchupGateway();
+        // Simulate May already generated on a previous device session.
+        gw.existing.add('t_rent_2026-05-01');
+        final rule = _rule(id: 'rent', nextOccurrence: DateTime(2026, 5, 1));
+        final report = await RecurringCatchupService(
+          gw,
+        ).run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
 
-      // Only June + July newly created; May skipped as already present.
-      expect(gw.created.map((t) => t.id).toList(),
-          ['t_rent_2026-06-01', 't_rent_2026-07-01']);
-      expect(report.created, 2);
-      expect(isoDate(gw.watermarks['rent']!.last), '2026-07-01');
-    });
+        // Only June + July newly created; May skipped as already present.
+        expect(gw.created.map((t) => t.id).toList(), [
+          't_rent_2026-06-01',
+          't_rent_2026-07-01',
+        ]);
+        expect(report.created, 2);
+        expect(isoDate(gw.watermarks['rent']!.last), '2026-07-01');
+      },
+    );
 
     test('never auto-generates custom-interval rules', () async {
       final gw = FakeCatchupGateway();
@@ -231,8 +295,9 @@ void main() {
         interval: RecurringInterval.custom,
         nextOccurrence: DateTime(2026, 5, 1),
       );
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
 
       expect(gw.created, isEmpty);
       expect(gw.watermarks, isEmpty);
@@ -255,8 +320,9 @@ void main() {
         source: _ref('sav'),
         destination: _ref('gone'),
       );
-      final report = await RecurringCatchupService(gw).run(
-          rules: [ok, broken], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [ok, broken], liveSubAccountIds: liveSubs, today: today);
 
       expect(gw.created.map((t) => t.id).toList(), ['t_sip_ok_2026-07-01']);
       expect(
@@ -271,25 +337,25 @@ void main() {
       DateTime? nextOccurrence,
       DateTime? lastGeneratedAt,
       RecurringMode mode = RecurringMode.automatic,
-    }) =>
-        _rule(
-          id: 'dinner',
-          nextOccurrence: nextOccurrence ?? DateTime(2026, 5, 1),
-          lastGeneratedAt: lastGeneratedAt,
-          mode: mode,
-          source: _ref('sav'),
-          connectionId: 'aaa_bbb',
-          splitMethod: SplitMethod.equal,
-          splitParticipants: const [
-            SplitParticipant('aaa'),
-            SplitParticipant('bbb'),
-          ],
-        );
+    }) => _rule(
+      id: 'dinner',
+      nextOccurrence: nextOccurrence ?? DateTime(2026, 5, 1),
+      lastGeneratedAt: lastGeneratedAt,
+      mode: mode,
+      source: _ref('sav'),
+      connectionId: 'aaa_bbb',
+      splitMethod: SplitMethod.equal,
+      splitParticipants: const [
+        SplitParticipant('aaa'),
+        SplitParticipant('bbb'),
+      ],
+    );
 
     test('routes to createSharedOccurrence with deterministic ids', () async {
       final gw = FakeCatchupGateway();
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
 
       expect(report.created, 3);
       // No plain transactions written — shared path only.
@@ -306,10 +372,17 @@ void main() {
     test('is idempotent on re-run (existing t_se_<id> guards)', () async {
       final gw = FakeCatchupGateway();
       final svc = RecurringCatchupService(gw);
-      await svc.run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+      await svc.run(
+        rules: [sharedRule()],
+        liveSubAccountIds: liveSubs,
+        today: today,
+      );
       final before = gw.sharedCreated.length;
-      final second = await svc
-          .run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+      final second = await svc.run(
+        rules: [sharedRule()],
+        liveSubAccountIds: liveSubs,
+        today: today,
+      );
 
       expect(gw.sharedCreated.length, before);
       expect(second.created, 0);
@@ -318,11 +391,14 @@ void main() {
     test('picks up after a partial prior run', () async {
       final gw = FakeCatchupGateway();
       gw.existing.add('t_se_dinner_2026-05-01'); // May already generated
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [sharedRule()], liveSubAccountIds: liveSubs, today: today);
 
-      expect(gw.sharedCreated.map((s) => s.sharedExpenseId).toList(),
-          ['dinner_2026-06-01', 'dinner_2026-07-01']);
+      expect(gw.sharedCreated.map((s) => s.sharedExpenseId).toList(), [
+        'dinner_2026-06-01',
+        'dinner_2026-07-01',
+      ]);
       expect(report.created, 2);
     });
 
@@ -334,10 +410,14 @@ void main() {
         source: _ref('archived_sub'),
         connectionId: 'aaa_bbb',
         splitMethod: SplitMethod.equal,
-        splitParticipants: const [SplitParticipant('aaa'), SplitParticipant('bbb')],
+        splitParticipants: const [
+          SplitParticipant('aaa'),
+          SplitParticipant('bbb'),
+        ],
       );
-      final report = await RecurringCatchupService(gw)
-          .run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
+      final report = await RecurringCatchupService(
+        gw,
+      ).run(rules: [rule], liveSubAccountIds: liveSubs, today: today);
 
       expect(gw.sharedCreated, isEmpty);
       expect(report.results.single.skipped, SkipReason.blockedAccount);

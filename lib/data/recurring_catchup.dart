@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../domain/enums.dart';
 import '../domain/models/ledger_transaction.dart';
 import '../domain/models/recurring_rule.dart';
@@ -54,7 +56,12 @@ enum SkipReason {
 
 /// Per-rule result of a catch-up run.
 class RuleCatchupResult {
-  const RuleCatchupResult(this.ruleId, {this.created = 0, this.skipped});
+  const RuleCatchupResult(
+    this.ruleId, {
+    this.created = 0,
+    this.skipped,
+    this.error,
+  });
   final String ruleId;
 
   /// Occurrences newly generated (excludes ones already present).
@@ -62,6 +69,10 @@ class RuleCatchupResult {
 
   /// Set when the rule generated nothing; null when [created] > 0.
   final SkipReason? skipped;
+
+  /// The exception text when [skipped] == [SkipReason.error]; null otherwise.
+  /// Kept out of user-facing copy; the catch block logs the raw value.
+  final String? error;
 }
 
 /// Summary of a whole catch-up run.
@@ -72,10 +83,21 @@ class CatchupReport {
   static const empty = CatchupReport([]);
 
   int get created => results.fold(0, (s, r) => s + r.created);
+
+  /// Rules that need user-visible follow-up after catch-up. Raw exception text
+  /// deliberately stays on [RuleCatchupResult.error] for logging/diagnostics;
+  /// the UI maps these typed reasons to stable, friendly copy.
+  List<({String ruleId, SkipReason reason})> get problems => [
+    for (final r in results)
+      if (r.skipped == SkipReason.error ||
+          r.skipped == SkipReason.blockedAccount)
+        (ruleId: r.ruleId, reason: r.skipped!),
+  ];
+
   List<String> get blockedRuleIds => [
-        for (final r in results)
-          if (r.skipped == SkipReason.blockedAccount) r.ruleId,
-      ];
+    for (final r in results)
+      if (r.skipped == SkipReason.blockedAccount) r.ruleId,
+  ];
 
   @override
   String toString() =>
@@ -149,11 +171,15 @@ class RecurringCatchupService {
         final id = rule.isShared
             ? sharedOccurrenceTxnId(rule.id, date)
             : occurrenceTransactionId(rule.id, date);
-        lastGenerated = date; // watermark advances even over already-present ids
+        lastGenerated =
+            date; // watermark advances even over already-present ids
         if (await gateway.transactionExists(id)) continue; // idempotent
         if (rule.isShared) {
           await gateway.createSharedOccurrence(
-              rule, sharedOccurrenceId(rule.id, date), date);
+            rule,
+            sharedOccurrenceId(rule.id, date),
+            date,
+          );
         } else {
           await gateway.createTransaction(_transactionFor(rule, id, date));
         }
@@ -165,14 +191,25 @@ class RecurringCatchupService {
         await gateway.markRuleGenerated(
           rule.id,
           lastGeneratedAt: lastGenerated,
-          nextOccurrence:
-              nextOccurrence(lastGenerated, rule.interval, rule.anchorDay),
+          nextOccurrence: nextOccurrence(
+            lastGenerated,
+            rule.interval,
+            rule.anchorDay,
+          ),
         );
       }
       return RuleCatchupResult(rule.id, created: created);
-    } catch (_) {
-      // One misconfigured rule must not abort the whole run.
-      return RuleCatchupResult(rule.id, skipped: SkipReason.error);
+    } catch (e, st) {
+      // One misconfigured rule must not abort the whole run. Keep the raw cause
+      // in logs; the UI intentionally surfaces only friendly reason-based copy.
+      if (kDebugMode) {
+        debugPrint('[Ledger] recurring rule ${rule.id} failed: $e\n$st');
+      }
+      return RuleCatchupResult(
+        rule.id,
+        skipped: SkipReason.error,
+        error: e.toString(),
+      );
     }
   }
 
@@ -180,8 +217,7 @@ class RecurringCatchupService {
   /// exist and are not archived. Expense needs a source; income/refund need a
   /// destination; transfer needs both.
   bool _accountsLive(RecurringRule rule, Set<String> live) {
-    bool ok(AccountRef? ref) =>
-        ref != null && live.contains(ref.subAccountId);
+    bool ok(AccountRef? ref) => ref != null && live.contains(ref.subAccountId);
     switch (rule.kind) {
       case TransactionKind.expense:
         return ok(rule.source);
@@ -200,20 +236,19 @@ class RecurringCatchupService {
     RecurringRule rule,
     String id,
     DateTime date,
-  ) =>
-      LedgerTransaction(
-        id: id,
-        kind: rule.kind,
-        title: rule.title,
-        amountMinor: rule.amountMinor,
-        currency: rule.currency,
-        date: date,
-        source: rule.source,
-        destination: rule.destination,
-        tagId: rule.tagId,
-        recurringRuleId: rule.id,
-        creationSource: CreationSource.recurring,
-      );
+  ) => LedgerTransaction(
+    id: id,
+    kind: rule.kind,
+    title: rule.title,
+    amountMinor: rule.amountMinor,
+    currency: rule.currency,
+    date: date,
+    source: rule.source,
+    destination: rule.destination,
+    tagId: rule.tagId,
+    recurringRuleId: rule.id,
+    creationSource: CreationSource.recurring,
+  );
 }
 
 /// A recurring occurrence that is due but, because its rule is

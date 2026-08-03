@@ -5,6 +5,8 @@ import 'package:home_widget/home_widget.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 import 'data/app_settings.dart';
+import 'data/firestore/firebase_providers.dart';
+import 'domain/recurrence.dart';
 import 'features/app_lock/lock_controller.dart' as app_lock;
 import 'features/app_lock/lock_screen.dart';
 import 'routing/app_router.dart';
@@ -35,6 +37,11 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
     with WidgetsBindingObserver {
   final _router = buildRouter();
 
+  /// The calendar day the last catch-up ran for. Seeded to today so the
+  /// cold-start catch-up (run once by [ledgerSyncProvider]) isn't duplicated;
+  /// a later resume only re-runs once the day has actually rolled over.
+  DateTime _lastCatchupDay = recurrenceToday();
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +67,21 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
   void didChangePlatformBrightness() {
     // Re-resolve the token layer when the OS switches light/dark.
     setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The client-side catch-up ([ledgerSyncProvider]) fires once per cold start
+    // and never again while the app lives, so a running/backgrounded app misses
+    // the midnight rollover — a rule due "today" never generates until the next
+    // full restart. On resume, if the calendar day has advanced, run catch-up
+    // again. Idempotent (deterministic occurrence ids skip anything already
+    // generated), so a redundant call is harmless.
+    if (state != AppLifecycleState.resumed) return;
+    final today = recurrenceToday();
+    if (today == _lastCatchupDay) return;
+    _lastCatchupDay = today;
+    ref.read(catchupRunnerProvider).run();
   }
 
   @override

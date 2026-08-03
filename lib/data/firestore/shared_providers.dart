@@ -9,7 +9,14 @@ import 'shared_writer.dart';
 /// invited. Watches [currentUserProvider] so it updates when an anonymous user
 /// links Google/email.
 final sharedUserProvider = Provider<SharedUser?>((ref) {
-  final user = ref.watch(currentUserProvider).valueOrNull;
+  // `currentUserProvider` (userChanges) catches later profile/link updates, but
+  // its first emit lags `authStateProvider` (authStateChanges) on cold start —
+  // and the recurring catch-up, gated on authState, can fire in that gap. If it
+  // does, a due *shared* rule sees a null writer and errors, then never retries
+  // (catch-up latches once per session). Fall back to authState's already-
+  // emitted user so this resolves in lockstep with the Firestore refs.
+  final user = ref.watch(currentUserProvider).valueOrNull ??
+      ref.watch(authStateProvider).valueOrNull;
   final email = user?.email;
   if (user == null || email == null || email.isEmpty) return null;
   return SharedUser(

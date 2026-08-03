@@ -38,6 +38,11 @@ class RecurringScreen extends ConsumerWidget {
       {for (final t in repo.transactions) t.id},
       recurrenceToday(),
     );
+    // Only real problems (a rule that threw or is blocked); intentional skips
+    // (nothingDue / paused / review) stay out so the banner is silent when
+    // everything's fine.
+    final catchupProblems =
+        ref.watch(lastCatchupReportProvider)?.problems ?? const [];
 
     final monthTotal = active
         .where((r) => r.kind != TransactionKind.transfer)
@@ -74,6 +79,14 @@ class RecurringScreen extends ConsumerWidget {
                     style: AppType.sans(12, height: 1.5, color: AppColors.textTertiary)),
               ]),
             ),
+            if (catchupProblems.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: _CatchupProblemBanner(
+                    problems: catchupProblems, rules: rules),
+              ),
+            ],
             if (attention.isNotEmpty) ...[
               const SizedBox(height: 16),
               Padding(
@@ -510,6 +523,53 @@ class _AttentionBanner extends StatelessWidget {
                   style: AppType.sans(11.5, height: 1.5, color: const Color(0xFF96574A))),
           ]),
         ),
+      ]),
+    );
+  }
+}
+
+/// User-facing safety net for schedules that could not generate this run.
+class _CatchupProblemBanner extends StatelessWidget {
+  const _CatchupProblemBanner({required this.problems, required this.rules});
+  final List<({String ruleId, SkipReason reason})> problems;
+  final List<RecurringRule> rules;
+
+  String _title(String ruleId) =>
+      rules.where((r) => r.id == ruleId).map((r) => r.title).firstOrNull ??
+      'Schedule';
+
+  String _message(SkipReason reason) => switch (reason) {
+        SkipReason.blockedAccount =>
+          'account unavailable — check the linked account',
+        SkipReason.error =>
+          "couldn't generate — will retry on next open",
+        _ => '',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.terracottaTintBg,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: AppColors.terracotta.withValues(alpha: .45)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.error_outline,
+              size: 17, color: AppColors.terracotta),
+          const SizedBox(width: 8),
+          Text("Couldn't generate · ${problems.length}",
+              style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.terracottaText)),
+        ]),
+        const SizedBox(height: 8),
+        for (final problem in problems) ...[
+          Text('${_title(problem.ruleId)} — ${_message(problem.reason)}',
+              style: AppType.sans(11, height: 1.4, color: const Color(0xFF96574A))),
+          const SizedBox(height: 6),
+        ],
       ]),
     );
   }
