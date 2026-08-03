@@ -10,6 +10,7 @@ import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/domain/shared/balance_math.dart';
 import 'package:ledger/domain/shared/shared_models.dart';
 import 'package:ledger/domain/shared/split_math.dart';
+import 'package:ledger/features/friends/add_shared_expense_screen.dart';
 
 /// End-to-end multi-user flows exercised against a shared in-memory Firestore,
 /// with three real "accounts" (uids) writing through the actual [SharedWriter]
@@ -331,6 +332,181 @@ void main() {
     await writerFor(asha).cancelSharedExpense(e);
     expect(await balanceOf(asha), 0); // account restored
     expect(bals(await fetch(asha), asha, rohan), isEmpty); // no active obligation
+  });
+
+  group('in-place shared expense editing', () {
+    test('amount edit re-diffs balance by the delta and updates analytics share',
+        () async {
+      final conn = await connect(asha, rohan);
+      final existing = await writerFor(asha).createSharedExpense(
+        connection: conn,
+        title: 'Weekend away',
+        currency: 'INR',
+        totalMinor: 29000,
+        date: DateTime(2026, 1, 10),
+        method: SplitMethod.exact,
+        shares: const [
+          ParticipantShare(uid: 'asha', amountMinor: 15000),
+          ParticipantShare(uid: 'rohan', amountMinor: 14000),
+        ],
+        payerAccount: acctOf(asha),
+      );
+      expect(await balanceOf(asha), -29000);
+
+      await writerFor(asha).updateSharedExpense(
+        existing: existing,
+        title: 'Weekend trip',
+        totalMinor: 26000,
+        date: DateTime(2026, 1, 11),
+        method: SplitMethod.exact,
+        shares: const [
+          ParticipantShare(uid: 'asha', amountMinor: 13000),
+          ParticipantShare(uid: 'rohan', amountMinor: 13000),
+        ],
+        payerAccount: acctOf(asha),
+      );
+
+      expect(await balanceOf(asha), -26000); // +3000, exactly the edit delta
+      final stored = (await fetch(asha)).expenses.single;
+      expect(stored.title, 'Weekend trip');
+      expect(stored.totalMinor, 26000);
+      expect(stored.date, DateTime(2026, 1, 11));
+      final payerEntry = (await txnsOf(asha)).single;
+      expect(payerEntry.amountMinor, 26000);
+      expect(payerEntry.personalShareMinor, 13000);
+    });
+
+    test('split-method edit stores new weights and preserves dispute state',
+        () async {
+      final conn = await connect(asha, rohan);
+      final existing = await writerFor(asha).createSharedExpense(
+        connection: conn,
+        title: 'Stay',
+        currency: 'INR',
+        totalMinor: 12000,
+        date: DateTime(2026, 2, 1),
+        method: SplitMethod.equal,
+        shares: const [
+          ParticipantShare(uid: 'asha', amountMinor: 6000),
+          ParticipantShare(
+            uid: 'rohan',
+            amountMinor: 6000,
+            state: ShareState.disputed,
+            disputeNote: 'Wrong split',
+          ),
+        ],
+        payerAccount: acctOf(asha),
+      );
+
+      await writerFor(asha).updateSharedExpense(
+        existing: existing,
+        title: existing.title,
+        totalMinor: 12000,
+        date: existing.date,
+        method: SplitMethod.ratio,
+        shares: const [
+          ParticipantShare(uid: 'asha', amountMinor: 8000, weight: 2),
+          ParticipantShare(
+            uid: 'rohan',
+            amountMinor: 4000,
+            weight: 1,
+            state: ShareState.disputed,
+            disputeNote: 'Wrong split',
+          ),
+        ],
+        payerAccount: acctOf(asha),
+      );
+
+      final stored = (await fetch(asha)).expenses.single;
+      expect(stored.splitMethod, SplitMethod.ratio);
+      expect(stored.shareFor('asha')!.weight, 2);
+      expect(stored.shareFor('rohan')!.amountMinor, 4000);
+      expect(stored.shareFor('rohan')!.state, ShareState.disputed);
+      expect(stored.shareFor('rohan')!.disputeNote, 'Wrong split');
+      expect((await txnsOf(asha)).single.personalShareMinor, 8000);
+      expect(await balanceOf(asha), -12000); // shares alone move no cash
+    });
+
+    test('non-creator and cancelled expenses cannot be edited', () async {
+      final conn = await connect(asha, rohan);
+      final existing = await writerFor(asha).createSharedExpense(
+        connection: conn,
+        title: 'Dinner',
+        currency: 'INR',
+        totalMinor: 10000,
+        date: DateTime(2026, 3, 1),
+        method: SplitMethod.equal,
+        shares: const [
+          ParticipantShare(uid: 'asha', amountMinor: 5000),
+          ParticipantShare(uid: 'rohan', amountMinor: 5000),
+        ],
+        payerAccount: acctOf(asha),
+      );
+
+      Future<SharedExpense> edit(SharedWriter writer, SharedExpense expense) =>
+          writer.updateSharedExpense(
+            existing: expense,
+            title: expense.title,
+            totalMinor: expense.totalMinor,
+            date: expense.date,
+            method: expense.splitMethod,
+            shares: expense.shares,
+            payerAccount: acctOf(asha),
+          );
+
+      await expectLater(edit(writerFor(rohan), existing), throwsStateError);
+      await writerFor(asha).cancelSharedExpense(existing);
+      final cancelled = (await fetch(asha)).expenses.single;
+      await expectLater(edit(writerFor(asha), cancelled), throwsStateError);
+      expect(await balanceOf(asha), 0);
+    });
+
+    test('edit hydration round-trips participant ratio math', () {
+      final split = computeShares(
+        totalMinor: 10001,
+        method: SplitMethod.ratio,
+        participants: const [
+          SplitParticipant('asha', weight: 2),
+          SplitParticipant('rohan', weight: 1),
+        ],
+        payerId: 'asha',
+      );
+      final expense = SharedExpense(
+        id: 'se_hydrate',
+        connectionId: 'asha_rohan',
+        memberUids: const ['asha', 'rohan'],
+        creatorId: 'asha',
+        title: 'Ratio dinner',
+        currency: 'INR',
+        totalMinor: 10001,
+        date: DateTime(2026, 4, 1),
+        splitMethod: SplitMethod.ratio,
+        shares: [
+          ParticipantShare(
+              uid: 'asha', amountMinor: split.shares['asha']!, weight: 2),
+          ParticipantShare(
+              uid: 'rohan', amountMinor: split.shares['rohan']!, weight: 1),
+        ],
+      );
+
+      final hydrated = hydrateSharedExpense(expense, 'asha');
+      final recomputed = computeShares(
+        totalMinor: expense.totalMinor,
+        method: expense.splitMethod,
+        participants: [
+          if (hydrated.payerIncluded)
+            SplitParticipant('asha',
+                weight: hydrated.payerWeight,
+                exactMinor: hydrated.payerExactMinor),
+          SplitParticipant('rohan',
+              weight: hydrated.friendWeight,
+              exactMinor: hydrated.friendExactMinor),
+        ],
+        payerId: 'asha',
+      );
+      expect(recomputed.shares,
+          {for (final share in expense.shares) share.uid: share.amountMinor});
+    });
   });
 
   test('pairwise balances are independent across friends (Meera vs Rohan)', () async {

@@ -15,6 +15,7 @@ import '../../domain/models/ledger_transaction.dart';
 import '../../domain/shared/balance_math.dart';
 import '../../domain/shared/shared_models.dart';
 import '../../widgets/common.dart';
+import 'add_shared_expense_screen.dart';
 import 'friends_ui.dart';
 
 /// Friend detail (PRD screen 5): net-first hierarchy — one big balance per
@@ -346,7 +347,15 @@ class _State extends ConsumerState<FriendDetailScreen> {
             Text('${MoneyFormatter.magnitude(Money(e.totalMinor, currency: e.currency))} · your share ${MoneyFormatter.magnitude(Money(myShare?.amountMinor ?? 0, currency: e.currency))}',
                 style: AppType.sans(12.5, color: AppColors.textSecondary)),
             const SizedBox(height: 16),
-            if (iCreated) ...[
+            if (iCreated && e.isActive) ...[
+              _sheetBtn('Edit expense', AppColors.green, () {
+                Navigator.pop(ctx);
+                context.push(
+                  '/friends/${e.connectionId}/add-expense',
+                  extra: SharedExpensePrefill(editing: e),
+                );
+              }),
+              const SizedBox(height: 8),
               _sheetBtn('Cancel this expense', AppColors.terracotta, () async {
                 Navigator.pop(ctx);
                 await ref.read(sharedWriterProvider)!.cancelSharedExpense(e);

@@ -11,6 +11,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/firestore/shared_writer.dart';
+import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/shared/shared_models.dart';
@@ -29,11 +30,46 @@ import 'friends_ui.dart';
 /// cancel never loses the original.
 class SharedExpensePrefill {
   const SharedExpensePrefill(
-      {this.title, this.amountMinor, this.method, this.replaces});
+      {this.title,
+      this.amountMinor,
+      this.method,
+      this.replaces,
+      this.editing})
+      : assert(replaces == null || editing == null);
   final String? title;
   final int? amountMinor;
   final SplitMethod? method;
   final LedgerTransaction? replaces;
+  final SharedExpense? editing;
+}
+
+/// Pure edit-state hydration kept separate from the widget lifecycle so split
+/// weights/exact amounts can be round-trip tested without Firestore or UI.
+typedef SharedExpenseHydration = ({
+  bool payerIncluded,
+  int payerWeight,
+  int friendWeight,
+  int payerExactMinor,
+  int friendExactMinor,
+});
+
+SharedExpenseHydration hydrateSharedExpense(
+    SharedExpense expense, String payerUid) {
+  final payer = expense.shareFor(payerUid);
+  ParticipantShare? friend;
+  for (final share in expense.shares) {
+    if (share.uid != payerUid) {
+      friend = share;
+      break;
+    }
+  }
+  return (
+    payerIncluded: payer != null,
+    payerWeight: payer?.weight ?? 1,
+    friendWeight: friend?.weight ?? 1,
+    payerExactMinor: payer?.amountMinor ?? 0,
+    friendExactMinor: friend?.amountMinor ?? 0,
+  );
 }
 
 class AddSharedExpenseScreen extends ConsumerStatefulWidget {
@@ -61,6 +97,8 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
   AccountRef? _account;
   DateTime _date = DateTime.now();
   bool _saving = false;
+  bool _editingHydrated = false;
+  bool _accountHydrationStarted = false;
 
   @override
   void initState() {
@@ -74,6 +112,13 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
         _amount.text = paise == 0 ? '$r' : '$r.${paise.toString().padLeft(2, '0')}';
       }
       if (p.method != null) _method = p.method!;
+      final editing = p.editing;
+      if (editing != null) {
+        _title.text = editing.title;
+        _amount.text = _majorText(editing.totalMinor);
+        _method = editing.splitMethod;
+        _date = editing.date;
+      }
     }
   }
 
@@ -95,6 +140,54 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     return v == null ? 0 : Money.fromMajor(v).minorUnits;
   }
 
+  static String _majorText(int minor) {
+    final major = minor ~/ 100;
+    final fraction = minor.abs() % 100;
+    return fraction == 0
+        ? '$major'
+        : '$major.${fraction.toString().padLeft(2, '0')}';
+  }
+
+  void _hydrateEditing(SharedUser me, LedgerRepository repo) {
+    final editing = widget.prefill?.editing;
+    if (editing == null) return;
+    if (!_editingHydrated) {
+      _editingHydrated = true;
+      final hydrated = hydrateSharedExpense(editing, me.uid);
+      _payerIncluded = hydrated.payerIncluded;
+      _weightMe = hydrated.payerWeight;
+      _weightFriend = hydrated.friendWeight;
+      _exactMe.text = _majorText(hydrated.payerExactMinor);
+      _exactFriend.text = _majorText(hydrated.friendExactMinor);
+    }
+    if (_accountHydrationStarted) return;
+    _accountHydrationStarted = true;
+    final ledgerId = 't_se_${editing.id}';
+    final local = repo.transactions
+        .where((t) => t.id == ledgerId && !t.deleted)
+        .firstOrNull;
+    if (local?.source != null) {
+      _account = local!.source;
+      return;
+    }
+    _loadEditingAccount(ledgerId);
+  }
+
+  Future<void> _loadEditingAccount(String ledgerId) async {
+    try {
+      final refs = ref.read(firestoreRefsProvider);
+      if (refs == null) return;
+      final snap = await refs.transactions.doc(ledgerId).get();
+      final data = snap.data();
+      if (data == null || data['deleted'] == true) return;
+      final source = LedgerTransaction.fromMap(ledgerId, data).source;
+      if (source != null && mounted) setState(() => _account = source);
+    } catch (_) {
+      // The stored account is authoritative, but an unavailable entry should
+      // not block the screen: leaving this null forces the payer to re-pick.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(sharedUserProvider);
@@ -110,6 +203,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
         body: const Center(child: CircularProgressIndicator(color: AppColors.green)),
       );
     }
+    _hydrateEditing(me, repo);
     final friendUid = conn.otherUid(me.uid);
     final friendName = conn.displayName(friendUid);
 
@@ -180,7 +274,9 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
               child: Text('Cancel',
                   style: AppType.sans(14, color: AppColors.textSecondary)),
             ),
-            Text('Split with friend',
+            Text(widget.prefill?.editing == null
+                ? 'Split with friend'
+                : 'Edit split',
                 style: AppType.sans(15, weight: FontWeight.w600)),
             GestureDetector(
               onTap: valid && !_saving ? onSave : null,
@@ -458,30 +554,50 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
             uid: e.key,
             amountMinor: e.value,
             weight: e.key == me.uid ? _weightMe : _weightFriend,
+            // Editing may change the math, but a participant's dispute remains
+            // their decision. New/previously absent participants are confirmed.
+            state: widget.prefill?.editing?.shareFor(e.key)?.state ??
+                ShareState.confirmed,
+            disputeNote:
+                widget.prefill?.editing?.shareFor(e.key)?.disputeNote,
           ),
       ];
       final title = _title.text.trim().isEmpty ? 'Shared expense' : _title.text.trim();
-      await ref.read(sharedWriterProvider)!.createSharedExpense(
-            connection: conn,
-            title: title,
-            currency: 'INR',
-            totalMinor: _totalMinor,
-            date: _date,
-            method: _method,
-            shares: shares,
-            payerAccount: _account!,
-          );
+      final editing = widget.prefill?.editing;
+      if (editing != null) {
+        await ref.read(sharedWriterProvider)!.updateSharedExpense(
+              existing: editing,
+              title: title,
+              totalMinor: _totalMinor,
+              date: _date,
+              method: _method,
+              shares: shares,
+              payerAccount: _account!,
+              tagId: editing.tagId,
+            );
+      } else {
+        await ref.read(sharedWriterProvider)!.createSharedExpense(
+              connection: conn,
+              title: title,
+              currency: 'INR',
+              totalMinor: _totalMinor,
+              date: _date,
+              method: _method,
+              shares: shares,
+              payerAccount: _account!,
+            );
+      }
       // Convert-to-split: remove the original personal expense only now that
       // the shared expense is safely written (create-then-delete, so a failure
       // leaves a recoverable duplicate rather than losing the expense).
-      final replaces = widget.prefill?.replaces;
+      final replaces = editing == null ? widget.prefill?.replaces : null;
       if (replaces != null) {
         await ref.read(transactionWriterProvider)?.delete(replaces);
       }
       ref.invalidate(sharedLedgerProvider);
       if (mounted) context.pop();
     } catch (e) {
-      setState(() => _saving = false);
+      if (mounted) setState(() => _saving = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Could not save: $e')));

@@ -140,6 +140,133 @@ class SharedWriter {
     return expense;
   }
 
+  /// Edits an existing shared expense in place (creator-only and only while
+  /// active). The shared document and payer ledger entry are updated in one
+  /// Firestore transaction, including the exact net account-balance delta.
+  Future<SharedExpense> updateSharedExpense({
+    required SharedExpense existing,
+    required String title,
+    required int totalMinor,
+    required DateTime date,
+    required SplitMethod method,
+    required List<ParticipantShare> shares,
+    required AccountRef payerAccount,
+    String? tagId,
+  }) async {
+    if (existing.creatorId != me.uid) {
+      throw StateError('only the creator can edit a shared expense');
+    }
+    if (!existing.isActive) {
+      throw StateError('cancelled shared expenses cannot be edited');
+    }
+    if (totalMinor <= 0) {
+      throw ArgumentError('amount must be positive');
+    }
+
+    final updatedExpense = SharedExpense(
+      id: existing.id,
+      connectionId: existing.connectionId,
+      memberUids: existing.memberUids,
+      creatorId: existing.creatorId,
+      title: title,
+      currency: existing.currency,
+      totalMinor: totalMinor,
+      date: date,
+      splitMethod: method,
+      shares: shares,
+      state: existing.state,
+      payerAccountLabel: payerAccount.label,
+      tagId: tagId,
+      createdAt: existing.createdAt,
+    );
+
+    final expenseRef = refs.sharedExpenses.doc(existing.id);
+    final ledgerRef = refs.transactions.doc('t_se_${existing.id}');
+    await refs.sharedExpenses.firestore.runTransaction((tx) async {
+      // Re-check both documents in the transaction so a concurrent cancel or
+      // ledger mutation cannot be overwritten by a stale edit screen.
+      final expenseSnap = await tx.get(expenseRef);
+      final ledgerSnap = await tx.get(ledgerRef);
+      final expenseData = expenseSnap.data();
+      final ledgerData = ledgerSnap.data();
+      if (expenseData == null) {
+        throw StateError('shared expense ${existing.id} does not exist');
+      }
+      final storedExpense = SharedExpense.fromMap(existing.id, expenseData);
+      if (storedExpense.creatorId != me.uid) {
+        throw StateError('only the creator can edit a shared expense');
+      }
+      if (!storedExpense.isActive) {
+        throw StateError('cancelled shared expenses cannot be edited');
+      }
+      if (ledgerData == null || ledgerData['deleted'] == true) {
+        throw StateError('payer ledger entry for ${existing.id} is unavailable');
+      }
+
+      final previous = LedgerTransaction.fromMap(ledgerRef.id, ledgerData);
+      final updatedLedger = LedgerTransaction(
+        id: previous.id,
+        kind: TransactionKind.expense,
+        title: title,
+        amountMinor: totalMinor,
+        currency: existing.currency,
+        date: date,
+        description: previous.description,
+        timeZone: previous.timeZone,
+        source: payerAccount,
+        tagId: tagId,
+        recurringRuleId: previous.recurringRuleId,
+        statementId: previous.statementId,
+        sharedExpenseId: existing.id,
+        personalShareMinor: updatedExpense.payerShareMinor(),
+        creationSource: previous.creationSource,
+        createdAt: previous.createdAt,
+        schemaVersion: previous.schemaVersion,
+      );
+      final net = TransactionWriter.updateNetDeltas(previous, updatedLedger);
+
+      // Firestore transactions require all reads before the first write.
+      final balanceSnaps =
+          <AccountRef, DocumentSnapshot<Map<String, dynamic>>>{};
+      for (final account in net.keys) {
+        balanceSnaps[account] = await tx.get(refs
+            .subAccounts(account.accountId)
+            .doc(account.subAccountId));
+      }
+
+      net.forEach((account, delta) {
+        if (delta == 0) return;
+        final previousBalance =
+            (balanceSnaps[account]!.data()?['currentBalanceMinor'] as num?)
+                    ?.toInt() ??
+                0;
+        tx.update(
+          refs.subAccounts(account.accountId).doc(account.subAccountId),
+          {
+            'currentBalanceMinor': previousBalance + delta,
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+        );
+      });
+      tx.update(ledgerRef, {
+        ...updatedLedger.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      // Write only editable fields: immutable membership/creator metadata and
+      // the original createdAt remain untouched. Explicit null clears a tag.
+      tx.update(expenseRef, {
+        'title': title,
+        'totalMinor': totalMinor,
+        'date': date.toIso8601String(),
+        'splitMethod': method.name,
+        'shares': [for (final share in shares) share.toMap()],
+        'payerAccountLabel': payerAccount.label,
+        'tagId': tagId,
+      });
+    });
+    return updatedExpense;
+  }
+
   /// Sets the current user's own share to disputed (or back to confirmed).
   /// Only the affected participant may call this (CONSENT-002).
   Future<void> setShareDispute(SharedExpense e,
