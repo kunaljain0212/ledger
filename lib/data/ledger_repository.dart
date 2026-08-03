@@ -74,7 +74,19 @@ class InMemoryLedgerRepository implements LedgerRepository {
 
   @override
   List<LedgerTransaction> get transactions =>
-      [..._data.transactions.where((t) => !t.deleted)]..sort((a, b) => b.date.compareTo(a.date));
+      [..._data.transactions.where((t) => !t.deleted)]..sort(_byDayThenCreated);
+
+  /// Newest calendar day first; within a day, newest *creation* time first.
+  /// The `date` field only sometimes carries a time-of-day (a date-picked entry
+  /// is stored at midnight), so sorting on it alone leaves same-day rows in an
+  /// arbitrary order. `createdAt` (falling back to `date`) restores add-order.
+  static int _byDayThenCreated(LedgerTransaction a, LedgerTransaction b) {
+    final dayA = DateTime(a.date.year, a.date.month, a.date.day);
+    final dayB = DateTime(b.date.year, b.date.month, b.date.day);
+    final byDay = dayB.compareTo(dayA);
+    if (byDay != 0) return byDay;
+    return (b.createdAt ?? b.date).compareTo(a.createdAt ?? a.date);
+  }
 
   @override
   List<RecurringRule> get recurringRules => List.unmodifiable(_data.recurringRules);

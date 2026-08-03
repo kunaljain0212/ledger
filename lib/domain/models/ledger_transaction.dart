@@ -175,7 +175,22 @@ class LedgerTransaction {
         personalShareMinor: (m['personalShareMinor'] as num?)?.toInt(),
         creationSource: CreationSource.values
             .byName((m['creationSource'] as String?) ?? 'manual'),
+        createdAt: _parseTimestamp(m['createdAt']),
         deleted: m['deleted'] as bool? ?? false,
         schemaVersion: (m['schemaVersion'] as num?)?.toInt() ?? 1,
       );
+
+  /// Reads a stored timestamp without coupling the domain to `cloud_firestore`.
+  /// Firestore delivers a `Timestamp` (duck-typed via `.toDate()`); other paths
+  /// may hand back a `DateTime` or an ISO `String`.
+  static DateTime? _parseTimestamp(Object? v) {
+    if (v == null) return null;
+    if (v is DateTime) return v;
+    if (v is String) return DateTime.tryParse(v);
+    try {
+      return (v as dynamic).toDate() as DateTime?;
+    } catch (_) {
+      return null;
+    }
+  }
 }

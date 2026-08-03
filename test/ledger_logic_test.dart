@@ -215,4 +215,45 @@ void main() {
       expect(StatsPeriod.thisYear.range(anchor), (DateTime(2026, 1), anchor));
     });
   });
+
+  group('transaction ordering (day desc, createdAt desc within a day)', () {
+    LedgerTransaction t(String id, DateTime date, {DateTime? createdAt}) =>
+        LedgerTransaction(
+          id: id,
+          kind: TransactionKind.expense,
+          title: id,
+          amountMinor: 100,
+          date: date,
+          createdAt: createdAt,
+        );
+
+    test('newer day comes first regardless of createdAt', () {
+      final repo = InMemoryLedgerRepository(LedgerData(
+        accounts: const [],
+        subAccounts: const [],
+        tags: const [],
+        transactions: [
+          t('old', DateTime(2026, 8, 1), createdAt: DateTime(2026, 8, 1, 23)),
+          t('new', DateTime(2026, 8, 2), createdAt: DateTime(2026, 8, 2, 1)),
+        ],
+      ));
+      expect(repo.transactions.map((x) => x.id).toList(), ['new', 'old']);
+    });
+
+    test('within a day, later createdAt wins even when date is midnight', () {
+      final midnight = DateTime(2026, 8, 3);
+      final repo = InMemoryLedgerRepository(LedgerData(
+        accounts: const [],
+        subAccounts: const [],
+        tags: const [],
+        transactions: [
+          t('first', midnight, createdAt: DateTime(2026, 8, 3, 9)),
+          t('third', midnight, createdAt: DateTime(2026, 8, 3, 17)),
+          t('second', midnight, createdAt: DateTime(2026, 8, 3, 12)),
+        ],
+      ));
+      expect(repo.transactions.map((x) => x.id).toList(),
+          ['third', 'second', 'first']);
+    });
+  });
 }

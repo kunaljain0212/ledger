@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/card_statement.dart';
 import '../../domain/models/ledger_transaction.dart';
@@ -51,6 +52,13 @@ class FirestoreLedgerSource {
   List<RecurringRule> _rules = const [];
   List<CardStatement> _statements = const [];
 
+  /// Raw `balanceAdjustments` correction records. These live in their own
+  /// collection (no `transactions` doc), so without this they'd be invisible in
+  /// the app. Surfaced as synthetic `adjustment` transactions in [_emit] — shown
+  /// in the ledger + account adjustment-history, excluded from analytics.
+  List<({String id, String subAccountId, String accountId, int diffMinor, DateTime date, DateTime? createdAt, String? note})>
+      _adjustments = const [];
+
   /// Which top-level collections have delivered their first snapshot. `loaded`
   /// stays false until every collection (and every existing account's
   /// sub-accounts) has reported once, so downstream consumers — notably the
@@ -64,7 +72,7 @@ class FirestoreLedgerSource {
   /// True once the initial snapshot of every collection has arrived. Each
   /// existing account must also have reported its sub-accounts.
   bool get _initialLoadComplete {
-    const flat = {'accounts', 'tags', 'txns', 'rules', 'statements'};
+    const flat = {'accounts', 'tags', 'txns', 'rules', 'statements', 'adjustments'};
     if (!flat.every(_seen.contains)) return false;
     for (final a in _accounts) {
       if (!_subsByAccount.containsKey(a.id)) return false;
@@ -99,6 +107,31 @@ class FirestoreLedgerSource {
       _statements =
           snap.docs.map((d) => CardStatement.fromMap(d.id, d.data())).toList();
       _seen.add('statements');
+      _emit();
+    }, onError: _onError));
+
+    // Balance *corrections* only (the reconcile path also writes kind
+    // 'transaction' rows here, but those already have a `transactions` doc — see
+    // TransactionWriter.reconcile — so mapping them too would double-count).
+    _subs.add(refs.balanceAdjustments
+        .where('kind', isEqualTo: 'correction')
+        .snapshots()
+        .listen((snap) {
+      _adjustments = [
+        for (final d in snap.docs)
+          (
+            id: d.id,
+            subAccountId: (d.data()['subAccountId'] as String?) ?? '',
+            accountId: (d.data()['accountId'] as String?) ?? '',
+            diffMinor: (d.data()['diffMinor'] as num?)?.toInt() ?? 0,
+            date: DateTime.tryParse(
+                    (d.data()['effectiveDate'] as String?) ?? '') ??
+                DateTime.now(),
+            createdAt: (d.data()['createdAt'] as Timestamp?)?.toDate(),
+            note: d.data()['note'] as String?,
+          ),
+      ];
+      _seen.add('adjustments');
       _emit();
     }, onError: _onError));
   }
@@ -153,16 +186,54 @@ class FirestoreLedgerSource {
   }
 
   void _emit() {
+    final subAccounts = [for (final list in _subsByAccount.values) ...list];
     _controller.add(LedgerData(
       accounts: _accounts,
-      subAccounts: [for (final list in _subsByAccount.values) ...list],
+      subAccounts: subAccounts,
       tags: _tags,
-      transactions: _txns,
+      transactions: [..._txns, ..._correctionTxns(subAccounts)],
       recurringRules: _rules,
       statements: _statements,
       loaded: _initialLoadComplete,
       hasMoreTransactions: _txnHasMore,
     ));
+  }
+
+  /// Maps correction records to synthetic `adjustment` transactions. A drop in
+  /// balance (negative diff) reads as money leaving the sub-account (`source`);
+  /// a rise as money in (`destination`) — matching the reconcile income/expense
+  /// convention, and letting the account adjustment-history filter (which keys
+  /// on `subAccountId`) find them. The repository sorts by date, so ordering
+  /// among the real transactions is handled downstream.
+  List<LedgerTransaction> _correctionTxns(List<SubAccount> subAccounts) {
+    if (_adjustments.isEmpty) return const [];
+    final labelById = {for (final s in subAccounts) s.id: s.name};
+    return [
+      for (final a in _adjustments)
+        LedgerTransaction(
+          id: 'adj_${a.id}',
+          kind: TransactionKind.adjustment,
+          title: (a.note?.trim().isNotEmpty ?? false)
+              ? a.note!.trim()
+              : 'Balance correction',
+          amountMinor: a.diffMinor.abs(),
+          date: a.date,
+          createdAt: a.createdAt,
+          source: a.diffMinor < 0
+              ? AccountRef(
+                  accountId: a.accountId,
+                  subAccountId: a.subAccountId,
+                  label: labelById[a.subAccountId])
+              : null,
+          destination: a.diffMinor >= 0
+              ? AccountRef(
+                  accountId: a.accountId,
+                  subAccountId: a.subAccountId,
+                  label: labelById[a.subAccountId])
+              : null,
+          creationSource: CreationSource.system,
+        ),
+    ];
   }
 
   void _onError(Object e, StackTrace st) {
