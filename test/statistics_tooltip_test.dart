@@ -2,7 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/core/theme/app_theme.dart';
+import 'package:ledger/data/ledger_data.dart';
+import 'package:ledger/data/ledger_repository.dart';
+import 'package:ledger/data/providers.dart';
+import 'package:ledger/domain/enums.dart';
+import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/features/statistics/statistics_screen.dart';
+import 'package:ledger/widgets/money_text.dart';
 
 Widget _host(Widget child) => ProviderScope(
       child: MaterialApp(
@@ -100,5 +106,42 @@ void main() {
     await tester.tapAt(Offset(rect.left + 2, rect.center.dy));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('netWorthTooltip')), findsNothing);
+  });
+
+  testWidgets('largest shared expense displays only the payer personal share',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 2600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final shared = LedgerTransaction(
+      id: 'shared-rent',
+      kind: TransactionKind.expense,
+      title: 'Shared rent',
+      amountMinor: 2600000,
+      personalShareMinor: 1300000,
+      sharedExpenseId: 'rent',
+      date: currentMonth,
+      source: const AccountRef(
+          accountId: 'bank', subAccountId: 'savings', label: 'Bank · Savings'),
+    );
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: const [],
+      subAccounts: const [],
+      tags: const [],
+      transactions: [shared],
+    ));
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [ledgerRepositoryProvider.overrideWithValue(repo)],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: StatisticsScreen()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final amount = tester.widget<MoneyText>(
+        find.byKey(const Key('largestExpenseAmount_shared-rent')));
+    expect(amount.money.minorUnits, 1300000);
   });
 }

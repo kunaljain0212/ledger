@@ -152,7 +152,12 @@ class StatisticsScreen extends ConsumerWidget {
                                   style: AppType.rowMeta),
                             ]),
                           ),
-                          MoneyText(t.amount,
+                          // Shared payer rows move the full amount in cash, but
+                          // every Insights figure (including this ranking) is
+                          // about this user's own share.
+                          MoneyText(
+                              Money(t.analyticsMinor, currency: t.currency),
+                              key: Key('largestExpenseAmount_${t.id}'),
                               sign: SignMode.none, hidden: hidden, style: AppType.amount),
                         ]),
                       ),
