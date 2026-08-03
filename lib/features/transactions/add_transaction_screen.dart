@@ -336,6 +336,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       tagId: _isTransfer ? null : _tagId,
       recurringRuleId: _editing?.recurringRuleId,
       statementId: _editing?.statementId,
+      // Preserve shared-expense linkage: the detail screen blocks editing these
+      // through this flow, but if a shared entry is ever seeded here, don't
+      // silently strip its `sharedExpenses` link or split-share analytics.
+      sharedExpenseId: _editing?.sharedExpenseId,
+      personalShareMinor: _editing?.personalShareMinor,
       creationSource: _editing?.creationSource ?? CreationSource.manual,
       createdAt: _editing?.createdAt,
     );

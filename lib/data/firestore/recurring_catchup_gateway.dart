@@ -84,6 +84,7 @@ class FirestoreCatchupGateway implements RecurringCatchupGateway {
       shares: shares,
       payerAccount: rule.source!,
       tagId: rule.tagId,
+      recurringRuleId: rule.id,
     );
   }
 

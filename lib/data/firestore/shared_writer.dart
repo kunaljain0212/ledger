@@ -97,6 +97,7 @@ class SharedWriter {
     required AccountRef payerAccount,
     String? tagId,
     String? id,
+    String? recurringRuleId,
   }) async {
     // A deterministic [id] (passed by the recurring catch-up) makes generation
     // idempotent: the SE doc and the payer's `t_se_<id>` entry converge on the
@@ -133,6 +134,7 @@ class SharedWriter {
       tagId: tagId,
       sharedExpenseId: expenseId,
       personalShareMinor: expense.payerShareMinor(),
+      recurringRuleId: recurringRuleId,
       creationSource: CreationSource.system,
     ));
     return expense;

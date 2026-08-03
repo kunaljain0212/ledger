@@ -48,7 +48,14 @@ class TransactionDetailScreen extends ConsumerWidget {
     final acctLabel = txn.source?.label ?? txn.destination?.label ?? '—';
     // Statement-linked transactions are locked: they can't be edited or
     // deleted without breaking the statement's totals.
-    final locked = txn.statementId != null;
+    final statementLocked = txn.statementId != null;
+    // A shared-expense ledger entry (`t_se_…`, recurring-generated or manual)
+    // has a paired doc in `sharedExpenses` with per-participant shares. The
+    // plain expense flow can't edit those shares and its Save/Delete would strip
+    // `sharedExpenseId`/`personalShareMinor` and orphan the shared doc — so it's
+    // managed only from Friends (cancel/dispute). Lock it here like a statement.
+    final shared = txn.sharedExpenseId != null;
+    final locked = statementLocked || shared;
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -107,6 +114,9 @@ class TransactionDetailScreen extends ConsumerWidget {
                     _field(txn.destination != null && txn.source == null ? 'To' : 'From', acctLabel),
                   _field('Tag', tag?.name ?? (txn.kind == TransactionKind.transfer ? 'Transfer' : 'Uncategorized')),
                   if (txn.description?.isNotEmpty ?? false) _field('Description', txn.description!),
+                  if (shared)
+                    _field('Split',
+                        'Your share ${MoneyFormatter.magnitude(Money(txn.personalShareMinor ?? txn.amountMinor))} of ${MoneyFormatter.magnitude(txn.amount)}'),
                   _field('Recurring', txn.recurringRuleId == null ? 'Not linked' : 'Linked'),
                   _field('Created', _dateLine(txn.createdAt ?? txn.date), divider: false),
                 ]),
@@ -199,7 +209,9 @@ class TransactionDetailScreen extends ConsumerWidget {
                   if (locked) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Part of a generated card statement — editing or deleting is blocked; record an adjustment on the current cycle instead.',
+                      shared
+                          ? 'Split expense — manage its amount, split, or status from Friends.'
+                          : 'Part of a generated card statement — editing or deleting is blocked; record an adjustment on the current cycle instead.',
                       style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary),
                     ),
                   ],
