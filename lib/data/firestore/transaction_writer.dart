@@ -45,7 +45,8 @@ class TransactionWriter {
 
       for (final entry in deltas.entries) {
         final snap = current[entry.key.subAccountId]!;
-        final prev = (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+        final prev =
+            (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
         tx.update(
           refs.subAccounts(entry.key.accountId).doc(entry.key.subAccountId),
           {
@@ -68,7 +69,10 @@ class TransactionWriter {
   /// in one Firestore transaction, so balances stay exactly consistent even when
   /// the amount, kind, accounts, or tag change. The document id is preserved and
   /// `createdAt` is left untouched.
-  Future<void> update(LedgerTransaction previous, LedgerTransaction updated) async {
+  Future<void> update(
+    LedgerTransaction previous,
+    LedgerTransaction updated,
+  ) async {
     if (previous.id != updated.id) {
       throw ArgumentError('update must preserve the transaction id');
     }
@@ -92,12 +96,14 @@ class TransactionWriter {
       // Firestore requires all reads before any writes.
       final snaps = <AccountRef, DocumentSnapshot<Map<String, dynamic>>>{};
       for (final ref in net.keys) {
-        snaps[ref] =
-            await tx.get(refs.subAccounts(ref.accountId).doc(ref.subAccountId));
+        snaps[ref] = await tx.get(
+          refs.subAccounts(ref.accountId).doc(ref.subAccountId),
+        );
       }
       net.forEach((ref, delta) {
         if (delta == 0) return;
-        final prev = (snaps[ref]!.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+        final prev =
+            (snaps[ref]!.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
         tx.update(refs.subAccounts(ref.accountId).doc(ref.subAccountId), {
           'currentBalanceMinor': prev + delta,
           'updatedAt': FieldValue.serverTimestamp(),
@@ -106,6 +112,25 @@ class TransactionWriter {
 
       tx.update(refs.transactions.doc(updated.id), {
         ...updated.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// Changes only this user's private category for [txn]. Shared-expense rows
+  /// use this path because their amount/split is managed through Friends, while
+  /// tags belong to the individual user's ledger and have no balance effect.
+  Future<void> updateTag(LedgerTransaction txn, String? tagId) async {
+    await _db.runTransaction((tx) async {
+      final ref = refs.transactions.doc(txn.id);
+      final snap = await tx.get(ref);
+      final data = snap.data();
+      if (data == null || data['deleted'] == true) {
+        throw StateError('transaction ${txn.id} is unavailable');
+      }
+      tx.update(ref, {
+        'tagId': tagId,
+        if (txn.sharedExpenseId != null) 'tagIsPrivate': true,
         'updatedAt': FieldValue.serverTimestamp(),
       });
     });
@@ -124,10 +149,12 @@ class TransactionWriter {
       final stored = LedgerTransaction.fromMap(txn.id, data);
       final deltas = _deltas(stored);
       for (final entry in deltas.entries) {
-        final ref =
-            refs.subAccounts(entry.key.accountId).doc(entry.key.subAccountId);
+        final ref = refs
+            .subAccounts(entry.key.accountId)
+            .doc(entry.key.subAccountId);
         final snap = await tx.get(ref);
-        final prev = (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
+        final prev =
+            (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
         tx.update(ref, {
           'currentBalanceMinor': prev - entry.value, // reverse
           'updatedAt': FieldValue.serverTimestamp(),
@@ -156,8 +183,9 @@ class TransactionWriter {
     String? note,
   }) async {
     await _db.runTransaction((tx) async {
-      final subRef =
-          refs.subAccounts(subAccount.accountId).doc(subAccount.subAccountId);
+      final subRef = refs
+          .subAccounts(subAccount.accountId)
+          .doc(subAccount.subAccountId);
       final snap = await tx.get(subRef);
       final previous =
           (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
@@ -179,8 +207,10 @@ class TransactionWriter {
       if (!asCorrection) {
         final positive = diff > 0;
         tx.set(
-          refs.transactions.doc('t_recon_${subAccount.subAccountId}_'
-              '${(effectiveDate ?? DateTime.now()).millisecondsSinceEpoch}'),
+          refs.transactions.doc(
+            't_recon_${subAccount.subAccountId}_'
+            '${(effectiveDate ?? DateTime.now()).millisecondsSinceEpoch}',
+          ),
           {
             'kind': positive ? 'income' : 'expense',
             'title': positive ? 'Balance increase' : 'Balance decrease',

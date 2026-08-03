@@ -29,10 +29,10 @@ enum SettlementMethod {
   outside;
 
   String get label => switch (this) {
-        SettlementMethod.account => 'Bank account',
-        SettlementMethod.cash => 'Cash',
-        SettlementMethod.outside => 'Outside tracked accounts',
-      };
+    SettlementMethod.account => 'Bank account',
+    SettlementMethod.cash => 'Cash',
+    SettlementMethod.outside => 'Outside tracked accounts',
+  };
 }
 
 /// Deterministic connection id: the two uids sorted and joined, so both sides
@@ -62,22 +62,22 @@ class Invitation {
   final DateTime? createdAt;
 
   Map<String, dynamic> toMap() => {
-        'fromUid': fromUid,
-        'fromName': fromName,
-        'fromEmail': fromEmail,
-        'toEmailLower': toEmailLower,
-        'status': status.name,
-      };
+    'fromUid': fromUid,
+    'fromName': fromName,
+    'fromEmail': fromEmail,
+    'toEmailLower': toEmailLower,
+    'status': status.name,
+  };
 
   factory Invitation.fromMap(String id, Map<String, dynamic> m) => Invitation(
-        id: id,
-        fromUid: m['fromUid'] as String,
-        fromName: (m['fromName'] as String?) ?? '',
-        fromEmail: (m['fromEmail'] as String?) ?? '',
-        toEmailLower: (m['toEmailLower'] as String?) ?? '',
-        status: InvitationStatus.values.byName(m['status'] as String? ?? 'pending'),
-        createdAt: _ts(m['createdAt']),
-      );
+    id: id,
+    fromUid: m['fromUid'] as String,
+    fromName: (m['fromName'] as String?) ?? '',
+    fromEmail: (m['fromEmail'] as String?) ?? '',
+    toEmailLower: (m['toEmailLower'] as String?) ?? '',
+    status: InvitationStatus.values.byName(m['status'] as String? ?? 'pending'),
+    createdAt: _ts(m['createdAt']),
+  );
 }
 
 /// A reciprocal friendship. `profiles` denormalises each side's name+email at
@@ -108,27 +108,27 @@ class Connection {
   }
 
   Map<String, dynamic> toMap() => {
-        'memberUids': memberUids,
-        'profiles': {
-          for (final e in profiles.entries)
-            e.key: {'name': e.value.name, 'email': e.value.email},
-        },
-        'state': state.name,
-      };
+    'memberUids': memberUids,
+    'profiles': {
+      for (final e in profiles.entries)
+        e.key: {'name': e.value.name, 'email': e.value.email},
+    },
+    'state': state.name,
+  };
 
   factory Connection.fromMap(String id, Map<String, dynamic> m) => Connection(
-        id: id,
-        memberUids: (m['memberUids'] as List).cast<String>(),
-        profiles: {
-          for (final e in ((m['profiles'] as Map?) ?? {}).entries)
-            e.key as String: (
-              name: ((e.value as Map)['name'] as String?) ?? '',
-              email: ((e.value as Map)['email'] as String?) ?? '',
-            ),
-        },
-        state: ConnectionState.values.byName(m['state'] as String? ?? 'active'),
-        createdAt: _ts(m['createdAt']),
-      );
+    id: id,
+    memberUids: (m['memberUids'] as List).cast<String>(),
+    profiles: {
+      for (final e in ((m['profiles'] as Map?) ?? {}).entries)
+        e.key as String: (
+          name: ((e.value as Map)['name'] as String?) ?? '',
+          email: ((e.value as Map)['email'] as String?) ?? '',
+        ),
+    },
+    state: ConnectionState.values.byName(m['state'] as String? ?? 'active'),
+    createdAt: _ts(m['createdAt']),
+  );
 }
 
 class ParticipantShare {
@@ -158,20 +158,20 @@ class ParticipantShare {
       );
 
   Map<String, dynamic> toMap() => {
-        'uid': uid,
-        'amountMinor': amountMinor,
-        'weight': weight,
-        'state': state.name,
-        if (disputeNote != null) 'disputeNote': disputeNote,
-      };
+    'uid': uid,
+    'amountMinor': amountMinor,
+    'weight': weight,
+    'state': state.name,
+    if (disputeNote != null) 'disputeNote': disputeNote,
+  };
 
   factory ParticipantShare.fromMap(Map<String, dynamic> m) => ParticipantShare(
-        uid: m['uid'] as String,
-        amountMinor: (m['amountMinor'] as num).toInt(),
-        weight: (m['weight'] as num?)?.toInt() ?? 1,
-        state: ShareState.values.byName(m['state'] as String? ?? 'confirmed'),
-        disputeNote: m['disputeNote'] as String?,
-      );
+    uid: m['uid'] as String,
+    amountMinor: (m['amountMinor'] as num).toInt(),
+    weight: (m['weight'] as num?)?.toInt() ?? 1,
+    state: ShareState.values.byName(m['state'] as String? ?? 'confirmed'),
+    disputeNote: m['disputeNote'] as String?,
+  );
 }
 
 class SharedExpense {
@@ -209,8 +209,9 @@ class SharedExpense {
   /// Payer-private display label; never exposed to other participants' UI.
   final String? payerAccountLabel;
 
-  /// The creator's tag, shared as a default category for every participant's
-  /// own share (PRD rule 10 — a suggestion, not yet privately editable).
+  /// Legacy creator tag formerly copied through the shared document. New
+  /// writes keep tags only on each user's private ledger transaction; this is
+  /// retained solely to read and clean up older documents.
   final String? tagId;
   final DateTime? createdAt;
 
@@ -226,19 +227,19 @@ class SharedExpense {
   int payerShareMinor() => shareFor(creatorId)?.amountMinor ?? 0;
 
   Map<String, dynamic> toMap() => {
-        'connectionId': connectionId,
-        'memberUids': memberUids,
-        'creatorId': creatorId,
-        'title': title,
-        'currency': currency,
-        'totalMinor': totalMinor,
-        'date': date.toIso8601String(),
-        'splitMethod': splitMethod.name,
-        'shares': [for (final s in shares) s.toMap()],
-        'state': state.name,
-        if (payerAccountLabel != null) 'payerAccountLabel': payerAccountLabel,
-        if (tagId != null) 'tagId': tagId,
-      };
+    'connectionId': connectionId,
+    'memberUids': memberUids,
+    'creatorId': creatorId,
+    'title': title,
+    'currency': currency,
+    'totalMinor': totalMinor,
+    'date': date.toIso8601String(),
+    'splitMethod': splitMethod.name,
+    'shares': [for (final s in shares) s.toMap()],
+    'state': state.name,
+    if (payerAccountLabel != null) 'payerAccountLabel': payerAccountLabel,
+    if (tagId != null) 'tagId': tagId,
+  };
 
   factory SharedExpense.fromMap(String id, Map<String, dynamic> m) =>
       SharedExpense(
@@ -250,14 +251,16 @@ class SharedExpense {
         currency: (m['currency'] as String?) ?? 'INR',
         totalMinor: (m['totalMinor'] as num).toInt(),
         date: DateTime.parse(m['date'] as String),
-        splitMethod:
-            SplitMethod.values.byName(m['splitMethod'] as String? ?? 'equal'),
+        splitMethod: SplitMethod.values.byName(
+          m['splitMethod'] as String? ?? 'equal',
+        ),
         shares: [
           for (final s in (m['shares'] as List? ?? []))
             ParticipantShare.fromMap((s as Map).cast<String, dynamic>()),
         ],
-        state: SharedExpenseState.values
-            .byName(m['state'] as String? ?? 'confirmed'),
+        state: SharedExpenseState.values.byName(
+          m['state'] as String? ?? 'confirmed',
+        ),
         payerAccountLabel: m['payerAccountLabel'] as String?,
         tagId: m['tagId'] as String?,
         createdAt: _ts(m['createdAt']),
@@ -293,8 +296,10 @@ class Settlement {
   /// Whoever recorded it. The *other* party is the one who confirms (SETTLE-002).
   final String initiatorUid;
 
-  String counterpartyOf() => memberUids.firstWhere((u) => u != initiatorUid,
-      orElse: () => initiatorUid);
+  String counterpartyOf() => memberUids.firstWhere(
+    (u) => u != initiatorUid,
+    orElse: () => initiatorUid,
+  );
   final int amountMinor;
   final String currency;
   final SettlementMethod method;
@@ -312,64 +317,61 @@ class Settlement {
   bool get isPending => state == SettlementState.pending;
 
   Map<String, dynamic> toMap() => {
-        'connectionId': connectionId,
-        'memberUids': memberUids,
-        'fromUid': fromUid,
-        'toUid': toUid,
-        'initiatorUid': initiatorUid,
-        'amountMinor': amountMinor,
-        'currency': currency,
-        'method': method.name,
-        'state': state.name,
-        if (note != null) 'note': note,
-        if (fromAccount != null) 'fromAccount': fromAccount!.toMap(),
-        if (toAccount != null) 'toAccount': toAccount!.toMap(),
-      };
+    'connectionId': connectionId,
+    'memberUids': memberUids,
+    'fromUid': fromUid,
+    'toUid': toUid,
+    'initiatorUid': initiatorUid,
+    'amountMinor': amountMinor,
+    'currency': currency,
+    'method': method.name,
+    'state': state.name,
+    if (note != null) 'note': note,
+    if (fromAccount != null) 'fromAccount': fromAccount!.toMap(),
+    if (toAccount != null) 'toAccount': toAccount!.toMap(),
+  };
 
   Settlement copyWith({
     SettlementState? state,
     AccountRef? fromAccount,
     AccountRef? toAccount,
-  }) =>
-      Settlement(
-        id: id,
-        connectionId: connectionId,
-        memberUids: memberUids,
-        fromUid: fromUid,
-        toUid: toUid,
-        initiatorUid: initiatorUid,
-        amountMinor: amountMinor,
-        currency: currency,
-        method: method,
-        state: state ?? this.state,
-        note: note,
-        fromAccount: fromAccount ?? this.fromAccount,
-        toAccount: toAccount ?? this.toAccount,
-        createdAt: createdAt,
-      );
+  }) => Settlement(
+    id: id,
+    connectionId: connectionId,
+    memberUids: memberUids,
+    fromUid: fromUid,
+    toUid: toUid,
+    initiatorUid: initiatorUid,
+    amountMinor: amountMinor,
+    currency: currency,
+    method: method,
+    state: state ?? this.state,
+    note: note,
+    fromAccount: fromAccount ?? this.fromAccount,
+    toAccount: toAccount ?? this.toAccount,
+    createdAt: createdAt,
+  );
 
   factory Settlement.fromMap(String id, Map<String, dynamic> m) => Settlement(
-        id: id,
-        connectionId: m['connectionId'] as String,
-        memberUids: (m['memberUids'] as List).cast<String>(),
-        fromUid: m['fromUid'] as String,
-        toUid: m['toUid'] as String,
-        initiatorUid: (m['initiatorUid'] as String?) ?? m['fromUid'] as String,
-        amountMinor: (m['amountMinor'] as num).toInt(),
-        currency: (m['currency'] as String?) ?? 'INR',
-        method:
-            SettlementMethod.values.byName(m['method'] as String? ?? 'outside'),
-        state:
-            SettlementState.values.byName(m['state'] as String? ?? 'pending'),
-        note: m['note'] as String?,
-        fromAccount: m['fromAccount'] == null
-            ? null
-            : AccountRef.fromMap((m['fromAccount'] as Map).cast<String, dynamic>()),
-        toAccount: m['toAccount'] == null
-            ? null
-            : AccountRef.fromMap((m['toAccount'] as Map).cast<String, dynamic>()),
-        createdAt: _ts(m['createdAt']),
-      );
+    id: id,
+    connectionId: m['connectionId'] as String,
+    memberUids: (m['memberUids'] as List).cast<String>(),
+    fromUid: m['fromUid'] as String,
+    toUid: m['toUid'] as String,
+    initiatorUid: (m['initiatorUid'] as String?) ?? m['fromUid'] as String,
+    amountMinor: (m['amountMinor'] as num).toInt(),
+    currency: (m['currency'] as String?) ?? 'INR',
+    method: SettlementMethod.values.byName(m['method'] as String? ?? 'outside'),
+    state: SettlementState.values.byName(m['state'] as String? ?? 'pending'),
+    note: m['note'] as String?,
+    fromAccount: m['fromAccount'] == null
+        ? null
+        : AccountRef.fromMap((m['fromAccount'] as Map).cast<String, dynamic>()),
+    toAccount: m['toAccount'] == null
+        ? null
+        : AccountRef.fromMap((m['toAccount'] as Map).cast<String, dynamic>()),
+    createdAt: _ts(m['createdAt']),
+  );
 }
 
 /// Firestore `Timestamp` (dynamic to avoid importing cloud_firestore here) or

@@ -10,7 +10,11 @@ import 'transaction_writer.dart';
 /// The signed-in user's shared-expenses identity. Requires a real email, so
 /// anonymous users must link an account before using Friends.
 class SharedUser {
-  const SharedUser({required this.uid, required this.name, required this.email});
+  const SharedUser({
+    required this.uid,
+    required this.name,
+    required this.email,
+  });
   final String uid;
   final String name;
   final String email;
@@ -72,13 +76,13 @@ class SharedWriter {
       state: ConnectionState.active,
     );
     final batch = refs.connections.firestore.batch();
-    batch.set(
-      refs.connections.doc(connId),
-      {...conn.toMap(), 'createdAt': FieldValue.serverTimestamp()},
-      SetOptions(merge: true),
-    );
-    batch.update(
-        refs.invitations.doc(inv.id), {'status': InvitationStatus.accepted.name});
+    batch.set(refs.connections.doc(connId), {
+      ...conn.toMap(),
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    batch.update(refs.invitations.doc(inv.id), {
+      'status': InvitationStatus.accepted.name,
+    });
     await batch.commit();
   }
 
@@ -115,7 +119,6 @@ class SharedWriter {
       splitMethod: method,
       shares: shares,
       payerAccountLabel: payerAccount.label,
-      tagId: tagId,
     );
     await refs.sharedExpenses.doc(expenseId).set({
       ...expense.toMap(),
@@ -123,20 +126,22 @@ class SharedWriter {
     });
     // Payer's real cash movement, tagged to the shared expense so analytics
     // attribute only the payer's share.
-    await _txns.create(LedgerTransaction(
-      id: 't_se_$expenseId',
-      kind: TransactionKind.expense,
-      title: title,
-      amountMinor: totalMinor,
-      currency: currency,
-      date: date,
-      source: payerAccount,
-      tagId: tagId,
-      sharedExpenseId: expenseId,
-      personalShareMinor: expense.payerShareMinor(),
-      recurringRuleId: recurringRuleId,
-      creationSource: CreationSource.system,
-    ));
+    await _txns.create(
+      LedgerTransaction(
+        id: 't_se_$expenseId',
+        kind: TransactionKind.expense,
+        title: title,
+        amountMinor: totalMinor,
+        currency: currency,
+        date: date,
+        source: payerAccount,
+        tagId: tagId,
+        sharedExpenseId: expenseId,
+        personalShareMinor: expense.payerShareMinor(),
+        recurringRuleId: recurringRuleId,
+        creationSource: CreationSource.system,
+      ),
+    );
     return expense;
   }
 
@@ -176,7 +181,6 @@ class SharedWriter {
       shares: shares,
       state: existing.state,
       payerAccountLabel: payerAccount.label,
-      tagId: tagId,
       createdAt: existing.createdAt,
     );
 
@@ -200,7 +204,9 @@ class SharedWriter {
         throw StateError('cancelled shared expenses cannot be edited');
       }
       if (ledgerData == null || ledgerData['deleted'] == true) {
-        throw StateError('payer ledger entry for ${existing.id} is unavailable');
+        throw StateError(
+          'payer ledger entry for ${existing.id} is unavailable',
+        );
       }
 
       final previous = LedgerTransaction.fromMap(ledgerRef.id, ledgerData);
@@ -229,17 +235,17 @@ class SharedWriter {
       final balanceSnaps =
           <AccountRef, DocumentSnapshot<Map<String, dynamic>>>{};
       for (final account in net.keys) {
-        balanceSnaps[account] = await tx.get(refs
-            .subAccounts(account.accountId)
-            .doc(account.subAccountId));
+        balanceSnaps[account] = await tx.get(
+          refs.subAccounts(account.accountId).doc(account.subAccountId),
+        );
       }
 
       net.forEach((account, delta) {
         if (delta == 0) return;
         final previousBalance =
             (balanceSnaps[account]!.data()?['currentBalanceMinor'] as num?)
-                    ?.toInt() ??
-                0;
+                ?.toInt() ??
+            0;
         tx.update(
           refs.subAccounts(account.accountId).doc(account.subAccountId),
           {
@@ -252,8 +258,9 @@ class SharedWriter {
         ...updatedLedger.toMap(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
-      // Write only editable fields: immutable membership/creator metadata and
-      // the original createdAt remain untouched. Explicit null clears a tag.
+      // Write only shared fields: immutable membership/creator metadata and
+      // the original createdAt remain untouched. Tags are private to each
+      // user's ledger, so scrub the legacy shared tag if one is present.
       tx.update(expenseRef, {
         'title': title,
         'totalMinor': totalMinor,
@@ -261,7 +268,7 @@ class SharedWriter {
         'splitMethod': method.name,
         'shares': [for (final share in shares) share.toMap()],
         'payerAccountLabel': payerAccount.label,
-        'tagId': tagId,
+        'tagId': FieldValue.delete(),
       });
     });
     return updatedExpense;
@@ -269,8 +276,11 @@ class SharedWriter {
 
   /// Sets the current user's own share to disputed (or back to confirmed).
   /// Only the affected participant may call this (CONSENT-002).
-  Future<void> setShareDispute(SharedExpense e,
-      {required bool disputed, String? note}) async {
+  Future<void> setShareDispute(
+    SharedExpense e, {
+    required bool disputed,
+    String? note,
+  }) async {
     final updated = [
       for (final s in e.shares)
         if (s.uid == me.uid)
@@ -289,17 +299,19 @@ class SharedWriter {
   /// Creator cancels a shared expense (pre-settlement) and reverses their
   /// account entry. History is retained (state → cancelled).
   Future<void> cancelSharedExpense(SharedExpense e) async {
-    await refs.sharedExpenses
-        .doc(e.id)
-        .update({'state': SharedExpenseState.cancelled.name});
-    await _txns.delete(LedgerTransaction(
-      id: 't_se_${e.id}',
-      kind: TransactionKind.expense,
-      title: e.title,
-      amountMinor: e.totalMinor,
-      currency: e.currency,
-      date: e.date,
-    ));
+    await refs.sharedExpenses.doc(e.id).update({
+      'state': SharedExpenseState.cancelled.name,
+    });
+    await _txns.delete(
+      LedgerTransaction(
+        id: 't_se_${e.id}',
+        kind: TransactionKind.expense,
+        title: e.title,
+        amountMinor: e.totalMinor,
+        currency: e.currency,
+        date: e.date,
+      ),
+    );
   }
 
   // ── Settlements ──────────────────────────────────────────────────────────────
@@ -344,8 +356,11 @@ class SharedWriter {
   /// Counterparty confirms a pending settlement: records their own chosen
   /// account and flips state to confirmed. Allocations/balance are derived, so
   /// nothing else is written server-side (SETTLE-002/003).
-  Future<void> confirmSettlement(Settlement s,
-      {SettlementMethod? method, AccountRef? myAccount}) async {
+  Future<void> confirmSettlement(
+    Settlement s, {
+    SettlementMethod? method,
+    AccountRef? myAccount,
+  }) async {
     final iAmDebtor = me.uid == s.fromUid;
     await refs.settlements.doc(s.id).update({
       'state': SettlementState.confirmed.name,
@@ -373,19 +388,21 @@ class SharedWriter {
       if (!(me.uid == s.fromUid || me.uid == s.toUid) || account == null) {
         continue;
       }
-      await _txns.create(LedgerTransaction(
-        id: 't_settle_${s.id}_${me.uid}',
-        kind: TransactionKind.settlement,
-        title: 'Settlement',
-        amountMinor: s.amountMinor,
-        currency: s.currency,
-        date: s.createdAt ?? DateTime.now(),
-        // Debtor's cash leaves (source); creditor's cash arrives (destination).
-        source: iAmDebtor ? account : null,
-        destination: iAmDebtor ? null : account,
-        sharedExpenseId: s.id,
-        creationSource: CreationSource.system,
-      ));
+      await _txns.create(
+        LedgerTransaction(
+          id: 't_settle_${s.id}_${me.uid}',
+          kind: TransactionKind.settlement,
+          title: 'Settlement',
+          amountMinor: s.amountMinor,
+          currency: s.currency,
+          date: s.createdAt ?? DateTime.now(),
+          // Debtor's cash leaves (source); creditor's cash arrives (destination).
+          source: iAmDebtor ? account : null,
+          destination: iAmDebtor ? null : account,
+          sharedExpenseId: s.id,
+          creationSource: CreationSource.system,
+        ),
+      );
     }
   }
 
@@ -402,8 +419,10 @@ class SharedWriter {
   Future<void> reconcileMyShares(Iterable<SharedExpense> expenses) async {
     for (final e in expenses) {
       final doc = refs.transactions.doc('t_se_share_${e.id}_${me.uid}');
+      final snap = await doc.get();
       final share = e.shareFor(me.uid);
-      final owed = me.uid != e.creatorId &&
+      final owed =
+          me.uid != e.creatorId &&
           e.isActive &&
           share != null &&
           share.isConfirmed &&
@@ -414,6 +433,13 @@ class SharedWriter {
       // after a dispute→withdraw (a tombstoned doc TransactionWriter.create would
       // refuse to recreate).
       if (owed) {
+        final storedTagId = snap.data()?['tagId'] as String?;
+        // Older rows copied the creator's private tag id onto participants and
+        // predate local category editing. Clear that legacy value once. New
+        // user choices carry the marker and always survive reconciliation.
+        final myTagId = snap.data()?['tagIsPrivate'] == true
+            ? storedTagId
+            : null;
         await doc.set({
           ...LedgerTransaction(
             id: doc.id,
@@ -423,21 +449,21 @@ class SharedWriter {
             currency: e.currency,
             date: e.date,
             sharedExpenseId: e.id,
-            // Inherits the creator's tag as a default category; per-participant
-            // *private* tag editing (PRD rule 10) is a follow-up.
-            tagId: e.tagId,
+            tagId: myTagId,
             creationSource: CreationSource.system,
           ).toMap(),
+          'tagIsPrivate': true,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       } else {
         // Not owed (I'm the payer, share disputed, expense cancelled, or amount
         // recomputed to 0): tombstone only an entry a prior pull actually wrote,
         // never create an empty doc.
-        final snap = await doc.get();
         if (snap.exists && snap.data()?['deleted'] != true) {
-          await doc.update(
-              {'deleted': true, 'updatedAt': FieldValue.serverTimestamp()});
+          await doc.update({
+            'deleted': true,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
         }
       }
     }

@@ -14,9 +14,11 @@ import '../../data/firestore/shared_writer.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/models/ledger_transaction.dart';
+import '../../domain/models/tag.dart';
 import '../../domain/shared/shared_models.dart';
 import '../../domain/shared/split_math.dart';
 import '../../widgets/common.dart';
+import '../../widgets/sheets.dart';
 import 'friends_ui.dart';
 
 /// Split builder (PRD screens 10–11): one screen, segmented method control,
@@ -29,13 +31,13 @@ import 'friends_ui.dart';
 /// deleted only after the split saves successfully (convert-to-split), so a
 /// cancel never loses the original.
 class SharedExpensePrefill {
-  const SharedExpensePrefill(
-      {this.title,
-      this.amountMinor,
-      this.method,
-      this.replaces,
-      this.editing})
-      : assert(replaces == null || editing == null);
+  const SharedExpensePrefill({
+    this.title,
+    this.amountMinor,
+    this.method,
+    this.replaces,
+    this.editing,
+  }) : assert(replaces == null || editing == null);
   final String? title;
   final int? amountMinor;
   final SplitMethod? method;
@@ -54,7 +56,9 @@ typedef SharedExpenseHydration = ({
 });
 
 SharedExpenseHydration hydrateSharedExpense(
-    SharedExpense expense, String payerUid) {
+  SharedExpense expense,
+  String payerUid,
+) {
   final payer = expense.shareFor(payerUid);
   ParticipantShare? friend;
   for (final share in expense.shares) {
@@ -95,6 +99,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
   int _weightFriend = 1;
   bool _payerIncluded = true;
   AccountRef? _account;
+  String? _tagId;
   DateTime _date = DateTime.now();
   bool _saving = false;
   bool _editingHydrated = false;
@@ -109,9 +114,12 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       if (p.title != null && p.title!.isNotEmpty) _title.text = p.title!;
       if (p.amountMinor != null && p.amountMinor! > 0) {
         final r = p.amountMinor! ~/ 100, paise = p.amountMinor! % 100;
-        _amount.text = paise == 0 ? '$r' : '$r.${paise.toString().padLeft(2, '0')}';
+        _amount.text = paise == 0
+            ? '$r'
+            : '$r.${paise.toString().padLeft(2, '0')}';
       }
       if (p.method != null) _method = p.method!;
+      _tagId = p.replaces?.tagId;
       final editing = p.editing;
       if (editing != null) {
         _title.text = editing.title;
@@ -168,20 +176,26 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
         .firstOrNull;
     if (local?.source != null) {
       _account = local!.source;
+      _tagId = local.tagId;
       return;
     }
-    _loadEditingAccount(ledgerId);
+    _loadEditingLedgerMetadata(ledgerId);
   }
 
-  Future<void> _loadEditingAccount(String ledgerId) async {
+  Future<void> _loadEditingLedgerMetadata(String ledgerId) async {
     try {
       final refs = ref.read(firestoreRefsProvider);
       if (refs == null) return;
       final snap = await refs.transactions.doc(ledgerId).get();
       final data = snap.data();
       if (data == null || data['deleted'] == true) return;
-      final source = LedgerTransaction.fromMap(ledgerId, data).source;
-      if (source != null && mounted) setState(() => _account = source);
+      final stored = LedgerTransaction.fromMap(ledgerId, data);
+      if (mounted) {
+        setState(() {
+          _account = stored.source;
+          _tagId = stored.tagId;
+        });
+      }
     } catch (_) {
       // The stored account is authoritative, but an unavailable entry should
       // not block the screen: leaving this null forces the payer to re-pick.
@@ -200,7 +214,9 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     if (me == null || conn == null) {
       return Scaffold(
         backgroundColor: AppColors.canvas,
-        body: const Center(child: CircularProgressIndicator(color: AppColors.green)),
+        body: const Center(
+          child: CircularProgressIndicator(color: AppColors.green),
+        ),
       );
     }
     _hydrateEditing(me, repo);
@@ -248,11 +264,21 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
   List<SplitParticipant> _participants(String meUid, String friendUid) {
     final rows = <SplitParticipant>[];
     if (_payerIncluded) {
-      rows.add(SplitParticipant(meUid,
-          weight: _weightMe, exactMinor: _exact(_exactMe)));
+      rows.add(
+        SplitParticipant(
+          meUid,
+          weight: _weightMe,
+          exactMinor: _exact(_exactMe),
+        ),
+      );
     }
-    rows.add(SplitParticipant(friendUid,
-        weight: _weightFriend, exactMinor: _exact(_exactFriend)));
+    rows.add(
+      SplitParticipant(
+        friendUid,
+        weight: _weightFriend,
+        exactMinor: _exact(_exactFriend),
+      ),
+    );
     return rows;
   }
 
@@ -264,235 +290,359 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     return true;
   }
 
-  Widget _header(BuildContext context, bool valid, VoidCallback onSave) => Padding(
+  Widget _header(BuildContext context, bool valid, VoidCallback onSave) =>
+      Padding(
         padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 12),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             GestureDetector(
               onTap: () => context.pop(),
-              child: Text('Cancel',
-                  style: AppType.sans(14, color: AppColors.textSecondary)),
+              child: Text(
+                'Cancel',
+                style: AppType.sans(14, color: AppColors.textSecondary),
+              ),
             ),
-            Text(widget.prefill?.editing == null
-                ? 'Split with friend'
-                : 'Edit split',
-                style: AppType.sans(15, weight: FontWeight.w600)),
+            Text(
+              widget.prefill?.editing == null
+                  ? 'Split with friend'
+                  : 'Edit split',
+              style: AppType.sans(15, weight: FontWeight.w600),
+            ),
             GestureDetector(
               onTap: valid && !_saving ? onSave : null,
-              child: Text('Save',
-                  style: AppType.sans(14,
-                      weight: FontWeight.w600,
-                      color: valid && !_saving
-                          ? AppColors.green
-                          : AppColors.textQuaternary)),
+              child: Text(
+                'Save',
+                style: AppType.sans(
+                  14,
+                  weight: FontWeight.w600,
+                  color: valid && !_saving
+                      ? AppColors.green
+                      : AppColors.textQuaternary,
+                ),
+              ),
             ),
           ],
         ),
       );
 
-  Widget _amountField() => Column(children: [
-        Text('TOTAL AMOUNT',
-            style: AppType.sans(11,
-                color: AppColors.textTertiary, letterSpacing: 1.2)),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _amount,
-          autofocus: true,
-          textAlign: TextAlign.center,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          style: AppType.serif(44),
-          decoration: InputDecoration(
-            border: InputBorder.none,
-            hintText: '₹0',
-            hintStyle: AppType.serif(44, color: AppColors.textQuaternary),
-            isCollapsed: true,
-          ),
+  Widget _amountField() => Column(
+    children: [
+      Text(
+        'TOTAL AMOUNT',
+        style: AppType.sans(
+          11,
+          color: AppColors.textTertiary,
+          letterSpacing: 1.2,
         ),
-      ]);
+      ),
+      const SizedBox(height: 6),
+      TextField(
+        controller: _amount,
+        autofocus: true,
+        textAlign: TextAlign.center,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+        style: AppType.serif(44),
+        decoration: InputDecoration(
+          border: InputBorder.none,
+          hintText: '₹0',
+          hintStyle: AppType.serif(44, color: AppColors.textQuaternary),
+          isCollapsed: true,
+        ),
+      ),
+    ],
+  );
 
-  Widget _detailsCard(BuildContext context, repo, String friendName) => SurfaceCard(
+  Widget _detailsCard(BuildContext context, repo, String friendName) =>
+      SurfaceCard(
         clip: true,
         padding: EdgeInsets.zero,
-        child: Column(children: [
-          _fieldRow('Title', child: TextField(
-            controller: _title,
-            style: AppType.sans(13.5, weight: FontWeight.w500),
-            decoration: const InputDecoration(
-                border: InputBorder.none,
-                isCollapsed: true,
-                hintText: 'Dinner, cab, rent…'),
-          )),
-          _tapRow('Pay from', _account?.label ?? 'Choose account', onTap: () async {
-            final a = await pickAccount(context, repo);
-            if (a != null) setState(() => _account = a);
-          }),
-          _tapRow('Date', _dateLabel(), onTap: _pickDate),
-          _tapRow('With', friendName, muted: true),
-        ]),
+        child: Column(
+          children: [
+            _fieldRow(
+              'Title',
+              child: TextField(
+                controller: _title,
+                style: AppType.sans(13.5, weight: FontWeight.w500),
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  isCollapsed: true,
+                  hintText: 'Dinner, cab, rent…',
+                ),
+              ),
+            ),
+            _tapRow(
+              'Pay from',
+              _account?.label ?? 'Choose account',
+              onTap: () async {
+                final a = await pickAccount(context, repo);
+                if (a != null) setState(() => _account = a);
+              },
+            ),
+            _tapRow('Date', _dateLabel(), onTap: _pickDate),
+            _tapRow(
+              'Tag',
+              _tagId == null
+                  ? 'Uncategorized'
+                  : (repo.tagById(_tagId)?.name ?? 'Uncategorized'),
+              onTap: () => _pickTag(repo),
+            ),
+            _tapRow('With', friendName, muted: true),
+          ],
+        ),
       );
 
   Widget _fieldRow(String label, {required Widget child}) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppColors.hairline))),
-        child: Row(children: [
-          SizedBox(width: 64,
-              child: Text(label,
-                  style: AppType.sans(12, color: AppColors.textTertiary))),
-          Expanded(child: child),
-        ]),
-      );
-
-  Widget _tapRow(String label, String value,
-          {VoidCallback? onTap, bool muted = false}) =>
-      InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-          decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: AppColors.hairline))),
-          child: Row(children: [
-            SizedBox(width: 64,
-                child: Text(label,
-                    style: AppType.sans(12, color: AppColors.textTertiary))),
-            Expanded(
-                child: Text(value,
-                    style: AppType.sans(13.5,
-                        weight: FontWeight.w500,
-                        color: muted ? AppColors.textSecondary : AppColors.textPrimary))),
-            if (onTap != null)
-              const Text('›', style: TextStyle(fontSize: 16, color: Color(0xFFC6C9BE))),
-          ]),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+    decoration: const BoxDecoration(
+      border: Border(bottom: BorderSide(color: AppColors.hairline)),
+    ),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 64,
+          child: Text(
+            label,
+            style: AppType.sans(12, color: AppColors.textTertiary),
+          ),
         ),
-      );
+        Expanded(child: child),
+      ],
+    ),
+  );
+
+  Widget _tapRow(
+    String label,
+    String value, {
+    VoidCallback? onTap,
+    bool muted = false,
+  }) => InkWell(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.hairline)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              style: AppType.sans(12, color: AppColors.textTertiary),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: AppType.sans(
+                13.5,
+                weight: FontWeight.w500,
+                color: muted ? AppColors.textSecondary : AppColors.textPrimary,
+              ),
+            ),
+          ),
+          if (onTap != null)
+            const Text(
+              '›',
+              style: TextStyle(fontSize: 16, color: Color(0xFFC6C9BE)),
+            ),
+        ],
+      ),
+    ),
+  );
 
   Widget _methodControl() => Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-            color: AppColors.fillStrong,
-            borderRadius: BorderRadius.circular(Radii.button)),
-        child: Row(
-          children: [
-            for (final m in SplitMethod.values)
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => setState(() => _method = m),
-                  child: Container(
-                    height: 34,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _method == m ? AppColors.surface : Colors.transparent,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Text(m.label,
-                        style: AppType.sans(13,
-                            weight: FontWeight.w500,
-                            color: _method == m
-                                ? AppColors.textPrimary
-                                : AppColors.textSecondary)),
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      color: AppColors.fillStrong,
+      borderRadius: BorderRadius.circular(Radii.button),
+    ),
+    child: Row(
+      children: [
+        for (final m in SplitMethod.values)
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _method = m),
+              child: Container(
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: _method == m ? AppColors.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  m.label,
+                  style: AppType.sans(
+                    13,
+                    weight: FontWeight.w500,
+                    color: _method == m
+                        ? AppColors.textPrimary
+                        : AppColors.textSecondary,
                   ),
                 ),
               ),
-          ],
-        ),
-      );
+            ),
+          ),
+      ],
+    ),
+  );
 
-  Widget _splitCard(SharedUser me, String friendUid, String friendName,
-      SplitResult result) {
+  Widget _splitCard(
+    SharedUser me,
+    String friendUid,
+    String friendName,
+    SplitResult result,
+  ) {
     return SurfaceCard(
       padding: const EdgeInsets.all(4),
-      child: Column(children: [
-        _splitRow('You', me.uid, result, _exactMe, () => _weightMe,
-            (v) => setState(() => _weightMe = v), included: _payerIncluded),
-        const Divider(height: 1, color: AppColors.hairline),
-        _splitRow(friendName, friendUid, result, _exactFriend,
-            () => _weightFriend, (v) => setState(() => _weightFriend = v),
-            included: true),
-        const Divider(height: 1, color: AppColors.hairline),
-        SwitchListTile(
-          value: !_payerIncluded,
-          activeThumbColor: AppColors.green,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-          title: Text("I'm not part of this",
-              style: AppType.sans(13, color: AppColors.textSecondary)),
-          onChanged: (v) => setState(() => _payerIncluded = !v),
-        ),
-      ]),
+      child: Column(
+        children: [
+          _splitRow(
+            'You',
+            me.uid,
+            result,
+            _exactMe,
+            () => _weightMe,
+            (v) => setState(() => _weightMe = v),
+            included: _payerIncluded,
+          ),
+          const Divider(height: 1, color: AppColors.hairline),
+          _splitRow(
+            friendName,
+            friendUid,
+            result,
+            _exactFriend,
+            () => _weightFriend,
+            (v) => setState(() => _weightFriend = v),
+            included: true,
+          ),
+          const Divider(height: 1, color: AppColors.hairline),
+          SwitchListTile(
+            value: !_payerIncluded,
+            activeThumbColor: AppColors.green,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            title: Text(
+              "I'm not part of this",
+              style: AppType.sans(13, color: AppColors.textSecondary),
+            ),
+            onChanged: (v) => setState(() => _payerIncluded = !v),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _splitRow(String name, String uid, SplitResult result,
-      TextEditingController exactCtrl, int Function() weight,
-      ValueChanged<int> setWeight,
-      {required bool included}) {
+  Widget _splitRow(
+    String name,
+    String uid,
+    SplitResult result,
+    TextEditingController exactCtrl,
+    int Function() weight,
+    ValueChanged<int> setWeight, {
+    required bool included,
+  }) {
     final share = included ? (result.shares[uid] ?? 0) : 0;
     final money = Money(share);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      child: Row(children: [
-        FriendAvatar(name, size: 32),
-        const SizedBox(width: 10),
-        Expanded(child: Text(name, style: AppType.rowTitle)),
-        if (!included)
-          Text('Not included',
-              style: AppType.sans(12, color: AppColors.textQuaternary))
-        else if (_method == SplitMethod.exact)
-          SizedBox(
-            width: 110,
-            child: TextField(
-              controller: exactCtrl,
-              onChanged: (_) => setState(() {}),
-              textAlign: TextAlign.right,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-              style: AppType.sans(14, weight: FontWeight.w600, numeric: true),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixText: '₹',
-                border: OutlineInputBorder(
+      child: Row(
+        children: [
+          FriendAvatar(name, size: 32),
+          const SizedBox(width: 10),
+          Expanded(child: Text(name, style: AppType.rowTitle)),
+          if (!included)
+            Text(
+              'Not included',
+              style: AppType.sans(12, color: AppColors.textQuaternary),
+            )
+          else if (_method == SplitMethod.exact)
+            SizedBox(
+              width: 110,
+              child: TextField(
+                controller: exactCtrl,
+                onChanged: (_) => setState(() {}),
+                textAlign: TextAlign.right,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                ],
+                style: AppType.sans(14, weight: FontWeight.w600, numeric: true),
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixText: '₹',
+                  border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(9),
-                    borderSide: const BorderSide(color: AppColors.hairline)),
+                    borderSide: const BorderSide(color: AppColors.hairline),
+                  ),
+                ),
               ),
-            ),
-          )
-        else if (_method == SplitMethod.ratio)
-          Row(children: [
-            _stepBtn('−', () => setWeight((weight() - 1).clamp(1, 999))),
-            SizedBox(width: 34,
-                child: Text('${weight()}',
+            )
+          else if (_method == SplitMethod.ratio)
+            Row(
+              children: [
+                _stepBtn('−', () => setWeight((weight() - 1).clamp(1, 999))),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${weight()}',
                     textAlign: TextAlign.center,
-                    style: AppType.sans(14, weight: FontWeight.w600, numeric: true))),
-            _stepBtn('+', () => setWeight((weight() + 1).clamp(1, 999))),
-            const SizedBox(width: 12),
-            SizedBox(width: 80,
-                child: Text(MoneyFormatter.magnitude(money),
+                    style: AppType.sans(
+                      14,
+                      weight: FontWeight.w600,
+                      numeric: true,
+                    ),
+                  ),
+                ),
+                _stepBtn('+', () => setWeight((weight() + 1).clamp(1, 999))),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 80,
+                  child: Text(
+                    MoneyFormatter.magnitude(money),
                     textAlign: TextAlign.right,
-                    style: AppType.sans(14, weight: FontWeight.w600, numeric: true))),
-          ])
-        else
-          Text(MoneyFormatter.magnitude(money),
-              style: AppType.sans(15, weight: FontWeight.w600, numeric: true)),
-      ]),
+                    style: AppType.sans(
+                      14,
+                      weight: FontWeight.w600,
+                      numeric: true,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            Text(
+              MoneyFormatter.magnitude(money),
+              style: AppType.sans(15, weight: FontWeight.w600, numeric: true),
+            ),
+        ],
+      ),
     );
   }
 
   Widget _stepBtn(String glyph, VoidCallback onTap) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 28, height: 28,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-              color: AppColors.fill, borderRadius: BorderRadius.circular(8)),
-          child: Text(glyph, style: AppType.sans(16, weight: FontWeight.w600)),
-        ),
-      );
+    onTap: onTap,
+    child: Container(
+      width: 28,
+      height: 28,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.fill,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(glyph, style: AppType.sans(16, weight: FontWeight.w600)),
+    ),
+  );
 
   Widget _validatorFooter(
-      SplitResult result, String meUid, int remaining, bool valid) {
+    SplitResult result,
+    String meUid,
+    int remaining,
+    bool valid,
+  ) {
     String msg;
     Color color;
     if (_totalMinor <= 0) {
@@ -514,22 +664,46 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       color = AppColors.textSecondary;
     }
     return Container(
-      padding: EdgeInsets.fromLTRB(Insets.xl, 12, Insets.xl,
-          12 + MediaQuery.of(context).padding.bottom),
+      padding: EdgeInsets.fromLTRB(
+        Insets.xl,
+        12,
+        Insets.xl,
+        12 + MediaQuery.of(context).padding.bottom,
+      ),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: const Border(top: BorderSide(color: AppColors.hairline)),
       ),
-      child: Row(children: [
-        Expanded(child: Text(msg, style: AppType.sans(12.5, color: color))),
-      ]),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(msg, style: AppType.sans(12.5, color: color)),
+          ),
+        ],
+      ),
     );
   }
 
   String _dateLabel() {
-    const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const mon = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
     final today = DateTime.now();
-    final isToday = _date.year == today.year && _date.month == today.month && _date.day == today.day;
+    final isToday =
+        _date.year == today.year &&
+        _date.month == today.month &&
+        _date.day == today.day;
     return '${isToday ? 'Today, ' : ''}${_date.day} ${mon[_date.month - 1]} ${_date.year}';
   }
 
@@ -543,8 +717,42 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     if (picked != null) setState(() => _date = picked);
   }
 
-  Future<void> _save(Connection conn, SharedUser me, String friendUid,
-      SplitResult result) async {
+  Future<void> _pickTag(LedgerRepository repo) async {
+    final picked = await showPickerSheet(
+      context,
+      title: 'Choose a tag',
+      searchHint: 'Search tags',
+      items: [
+        const PickerItem(id: '', label: 'Uncategorized', glyph: '—'),
+        for (final tag in repo.tags)
+          PickerItem(
+            id: tag.id,
+            label: tag.name,
+            glyph: tag.glyph,
+            tone: tag.colorTone,
+          ),
+      ],
+      selectedId: _tagId ?? '',
+      createNoun: 'tag',
+      onCreate: _createTag,
+    );
+    if (picked != null && mounted) {
+      setState(() => _tagId = picked.isEmpty ? null : picked);
+    }
+  }
+
+  Future<String?> _createTag(String name) async {
+    final writer = ref.read(tagWriterProvider);
+    if (writer == null || name.trim().isEmpty) return null;
+    return writer.create(Tag(id: '', name: name.trim()));
+  }
+
+  Future<void> _save(
+    Connection conn,
+    SharedUser me,
+    String friendUid,
+    SplitResult result,
+  ) async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
@@ -556,16 +764,20 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
             weight: e.key == me.uid ? _weightMe : _weightFriend,
             // Editing may change the math, but a participant's dispute remains
             // their decision. New/previously absent participants are confirmed.
-            state: widget.prefill?.editing?.shareFor(e.key)?.state ??
+            state:
+                widget.prefill?.editing?.shareFor(e.key)?.state ??
                 ShareState.confirmed,
-            disputeNote:
-                widget.prefill?.editing?.shareFor(e.key)?.disputeNote,
+            disputeNote: widget.prefill?.editing?.shareFor(e.key)?.disputeNote,
           ),
       ];
-      final title = _title.text.trim().isEmpty ? 'Shared expense' : _title.text.trim();
+      final title = _title.text.trim().isEmpty
+          ? 'Shared expense'
+          : _title.text.trim();
       final editing = widget.prefill?.editing;
       if (editing != null) {
-        await ref.read(sharedWriterProvider)!.updateSharedExpense(
+        await ref
+            .read(sharedWriterProvider)!
+            .updateSharedExpense(
               existing: editing,
               title: title,
               totalMinor: _totalMinor,
@@ -573,10 +785,12 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
               method: _method,
               shares: shares,
               payerAccount: _account!,
-              tagId: editing.tagId,
+              tagId: _tagId,
             );
       } else {
-        await ref.read(sharedWriterProvider)!.createSharedExpense(
+        await ref
+            .read(sharedWriterProvider)!
+            .createSharedExpense(
               connection: conn,
               title: title,
               currency: 'INR',
@@ -585,6 +799,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
               method: _method,
               shares: shares,
               payerAccount: _account!,
+              tagId: _tagId,
             );
       }
       // Convert-to-split: remove the original personal expense only now that
@@ -599,8 +814,9 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     } catch (e) {
       if (mounted) setState(() => _saving = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not save: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not save: $e')));
       }
     }
   }
