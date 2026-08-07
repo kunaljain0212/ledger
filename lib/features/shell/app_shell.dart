@@ -6,6 +6,7 @@ import '../../core/theme/app_typography.dart';
 import '../accounts/accounts_screen.dart';
 import '../home/home_screen.dart';
 import '../statistics/statistics_screen.dart';
+import '../transactions/push_to_talk_panel.dart';
 import '../transactions/transactions_screen.dart';
 
 /// The main tabbed frame. Four tabs (Home, Accounts, Insights, Activity) with a
@@ -24,6 +25,11 @@ class _AppShellState extends State<AppShell> {
   int _activityRevision = 0;
   String _accountsFilter = 'All';
   ActivityViewRequest _activityRequest = const ActivityViewRequest();
+
+  // Push-to-talk: the mic button holds `_pttActive`; releasing flips
+  // `_pttReleased` so the overlay stops recording and parses.
+  bool _pttActive = false;
+  bool _pttReleased = false;
 
   void _go(int i) => setState(() => _index = i);
 
@@ -66,14 +72,29 @@ class _AppShellState extends State<AppShell> {
     return Scaffold(
       backgroundColor: AppColors.canvas,
       extendBody: true,
-      body: IndexedStack(index: _index, children: pages),
+      body: Stack(children: [
+        IndexedStack(index: _index, children: pages),
+        if (_pttActive)
+          PushToTalkPanel(
+            released: _pttReleased,
+            onClose: () =>
+                setState(() => _pttActive = _pttReleased = false),
+          ),
+      ]),
       bottomNavigationBar: _BottomNav(
         index: _index,
         onTap: _go,
         // Context-relevant primary action: on the Accounts tab the "+" starts
         // account creation; everywhere else it adds a transaction.
         onAdd: () => context.push(_index == 1 ? '/onboarding' : '/add'),
-        onVoice: () => context.push('/voice'),
+        // Hold the mic to record over the current page; release to parse.
+        onVoiceStart: () => setState(() {
+          _pttActive = true;
+          _pttReleased = false;
+        }),
+        onVoiceEnd: () => setState(() {
+          if (_pttActive) _pttReleased = true;
+        }),
       ),
     );
   }
@@ -84,11 +105,13 @@ class _BottomNav extends StatelessWidget {
       {required this.index,
       required this.onTap,
       required this.onAdd,
-      required this.onVoice});
+      required this.onVoiceStart,
+      required this.onVoiceEnd});
   final int index;
   final ValueChanged<int> onTap;
   final VoidCallback onAdd;
-  final VoidCallback onVoice;
+  final VoidCallback onVoiceStart;
+  final VoidCallback onVoiceEnd;
 
   static const _tabs = [
     (0, 'Home', Icons.home_outlined, Icons.home),
@@ -110,7 +133,10 @@ class _BottomNav extends StatelessWidget {
         children: [
           _tab(_tabs[0]),
           _tab(_tabs[1]),
-          _AddTab(onTap: onAdd, onVoice: onVoice),
+          _AddTab(
+              onTap: onAdd,
+              onVoiceStart: onVoiceStart,
+              onVoiceEnd: onVoiceEnd),
           _tab(_tabs[2]),
           _tab(_tabs[3]),
         ],
@@ -140,9 +166,13 @@ class _BottomNav extends StatelessWidget {
 }
 
 class _AddTab extends StatelessWidget {
-  const _AddTab({required this.onTap, required this.onVoice});
+  const _AddTab(
+      {required this.onTap,
+      required this.onVoiceStart,
+      required this.onVoiceEnd});
   final VoidCallback onTap;
-  final VoidCallback onVoice;
+  final VoidCallback onVoiceStart;
+  final VoidCallback onVoiceEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -169,7 +199,21 @@ class _AddTab extends StatelessWidget {
               // by a hairline so the sizing reads as intentional.
               _half(icon: Icons.add, onTap: onTap),
               Container(width: 1, height: 20, color: const Color(0x33EAF3EC)),
-              _half(icon: Icons.mic, onTap: onVoice),
+              // Push-to-talk: pointer down starts recording, up/cancel stops.
+              // Listener (not a tap recognizer) so a long hold still fires.
+              Listener(
+                onPointerDown: (_) => onVoiceStart(),
+                onPointerUp: (_) => onVoiceEnd(),
+                onPointerCancel: (_) => onVoiceEnd(),
+                behavior: HitTestBehavior.opaque,
+                child: const SizedBox(
+                  width: 42,
+                  height: 40,
+                  child: Center(
+                      child: Icon(Icons.mic,
+                          size: 22, color: Color(0xFFEAF3EC))),
+                ),
+              ),
             ]),
           ),
         ),

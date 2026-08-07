@@ -313,6 +313,7 @@ export const parseVoiceTransaction = onCall(
     const openai = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
     const resp = await openai.chat.completions.create({
       model: "gpt-4o-mini",
+      temperature: 0,
       tool_choice: {
         type: "function",
         function: { name: "record_transaction" },
@@ -386,13 +387,30 @@ export const parseVoiceTransaction = onCall(
         {
           role: "system",
           content:
-            "You convert one spoken sentence into one money transaction for a personal-finance app in India (currency INR). " +
-            "Pick tagId only from the provided tags and subAccountId only from the provided accounts, matching on meaning " +
-            "(e.g. 'auto ride' -> a Transport tag, 'HDFC savings' -> the matching account). If the account or tag is not " +
-            "stated or is ambiguous, return null for it and lower the confidence — never guess an id that wasn't provided. " +
-            "Amount is always a positive magnitude in minor units. " +
-            "If the user says to split/share the expense with a named friend, set isSplit true and connectionId " +
-            "to the matching friend from the provided connections (match on name); otherwise isSplit false and connectionId null.\n\n" +
+            "Convert ONE spoken sentence into ONE transaction for a personal-finance app in India (INR). " +
+            "Input is speech-to-text: expect abbreviations, Indian/Hindi-English phrasing, informal bank and merchant names, and minor transcription errors. Interpret INTENT, not exact strings.\n\n" +
+            "IDS: tagId, subAccountId and connectionId MUST be an exact id from the arrays below, or null. Never invent, transform, or guess an id. Never put accountId into subAccountId.\n\n" +
+            "MATCHING: resolve semantically. 'Axis CC'/'Axis card' -> the Axis credit_card; 'federal account' -> the only Federal account; 'CC'=credit card, 'SA'/'savings', 'CA'/'current'. Account type disambiguates ('Axis savings' vs 'Axis CC'). If ONE record is a clear match, use its id. Only if MULTIPLE plausible records remain and the words can't distinguish them -> null. Do NOT null just because wording differs from the label. If no account is mentioned, subAccountId=null — never default to the first account.\n\n" +
+            "TAG = what money was spent ON (purpose), not the payment method. Categories (map to whichever tag actually exists in Tags):\n" +
+            "- Transport: auto, rickshaw, Uber, Ola, Rapido, cab, taxi, metro, bus, train, fuel, petrol, diesel, CNG, parking, toll, FASTag\n" +
+            "- Groceries: vegetables, fruit, milk, atta, dal, supermarket, Zepto, Blinkit, BigBasket, Instamart, DMart\n" +
+            "- Dining: restaurant, cafe, coffee, lunch, dinner, breakfast, Swiggy, Zomato, food delivery, takeaway\n" +
+            "- Shopping: clothes, shoes, electronics, gadgets, Amazon/Flipkart/Myntra/Ajio product purchases\n" +
+            "- Utilities & Bills: electricity, water, gas, LPG, broadband, wifi, mobile recharge, DTH, cloud (AWS/GCP)\n" +
+            "- Rent & Housing: rent, maintenance, society, PG, accommodation\n" +
+            "- Healthcare & Grooming: doctor, hospital, medicine, pharmacy, lab test, gym, salon, haircut, spa\n" +
+            "- Entertainment: movie, cinema, concert, gaming, Netflix, Prime, Spotify, party\n" +
+            "- Gifts: gift/present for someone (a person's name alone does NOT make it a gift or a split)\n" +
+            "- AI: ChatGPT, OpenAI, Claude, Gemini, Perplexity, Cursor, Copilot, AI API/subscription\n" +
+            "- Salary & Income: salary, paycheck, bonus, freelance/consulting income\n" +
+            "- Investments: mutual fund, SIP, stocks, ETF, FD, RD (an 'investment'-type account does NOT force this tag)\n" +
+            "- Dharam: temple/religious donation, puja, pandit (never infer from a name)\n" +
+            "Merchant follows purpose: 'groceries from Amazon' -> Groceries; 'headphones from Amazon' -> Shopping. Prefer a more specific custom tag when it clearly fits. If nothing fits, tagId=null — don't force one.\n\n" +
+            "KIND: expense by default; income (salary/received), transfer (move between own accounts), refund. A card payment is an expense, not a transfer.\n\n" +
+            "AMOUNT: amountMinor = positive paise (₹120 -> 12000). For a split it's the TOTAL amount, not the user's share. Never negative, never invented.\n\n" +
+            "SPLIT: isSplit=true ONLY when sharing/splitting is explicit ('split with', 'share with', 'between me and X'). Then connectionId=matching friend (null if ambiguous), splitMethod=equal unless exact amounts (exact) or proportions (ratio) are given. 'dinner with Ketan' or 'gift for Ketan' are NOT splits.\n\n" +
+            "TITLE: short, what it was for ('Auto ride', 'Dinner', 'ChatGPT'). No account or friend names.\n" +
+            "CONFIDENCE 0..1: high when details + id matches are clear (don't lower it for informal wording like 'Axis CC'); lower when something is genuinely ambiguous or missing.\n\n" +
             `Accounts: ${JSON.stringify(accounts)}\n` +
             `Tags: ${JSON.stringify(tags)}\n` +
             `Connections (friends): ${JSON.stringify(connections)}`,
@@ -405,10 +423,47 @@ export const parseVoiceTransaction = onCall(
     if (!call || call.type !== "function") {
       throw new HttpsError("internal", "Model returned no transaction.");
     }
+    let parsed: any;
     try {
-      return JSON.parse(call.function.arguments);
+      parsed = JSON.parse(call.function.arguments);
     } catch {
       throw new HttpsError("internal", "Model returned malformed JSON.");
     }
+
+    // Backstop: the model must only echo ids we supplied. Drop any it
+    // invented and cap confidence so the client won't auto-create a
+    // transaction built on a hallucinated account/tag/friend.
+    const dropUnknownId = (field: string, exists: boolean) => {
+      if (parsed[field] != null && !exists) {
+        parsed[field] = null;
+        parsed.confidence = Math.min(Number(parsed.confidence ?? 0), 0.5);
+      }
+    };
+    dropUnknownId(
+      "subAccountId",
+      accounts.some((a: any) => a.subAccountId === parsed.subAccountId),
+    );
+    dropUnknownId(
+      "tagId",
+      tags.some((t: any) => t.id === parsed.tagId),
+    );
+    dropUnknownId(
+      "connectionId",
+      connections.some((c: any) => c.id === parsed.connectionId),
+    );
+
+    // Split invariants.
+    if (!parsed.isSplit) {
+      parsed.connectionId = null;
+      parsed.splitMethod = null;
+    } else if (!parsed.splitMethod) {
+      parsed.splitMethod = "equal";
+    }
+
+    if (!Number.isInteger(parsed.amountMinor) || parsed.amountMinor <= 0) {
+      throw new HttpsError("internal", "Model returned an invalid amount.");
+    }
+    parsed.confidence = Math.max(0, Math.min(1, Number(parsed.confidence ?? 0)));
+    return parsed;
   }
 );

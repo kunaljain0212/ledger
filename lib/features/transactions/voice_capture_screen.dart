@@ -119,81 +119,40 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
       return;
     }
     setState(() => _phase = _Phase.thinking);
-    final repo = ref.read(ledgerRepositoryProvider);
     try {
-      // Friend connections (empty unless signed in with an email + connected),
-      // so a spoken "split … with <friend>" can resolve to a real connection.
-      final (connPayload, liveConnIds) = await _connections();
-      final callable = FirebaseFunctions.instanceFor(region: 'asia-south1')
-          .httpsCallable('parseVoiceTransaction');
-      final res = await callable.call<Map<String, dynamic>>({
-        'transcript': transcript,
-        'accounts': voiceAccountsPayload(repo),
-        'tags': [
-          for (final t in repo.tags) {'id': t.id, 'name': t.name},
-        ],
-        'connections': connPayload,
-      });
-      final json = Map<String, dynamic>.from(res.data);
+      final outcome = await runVoiceParse(ref, transcript);
       if (!mounted) return;
-      // Splits always go to review — they need an account + friend confirmation.
-      final splitId = resolveSplitTarget(json, liveConnIds);
-      if (splitId != null) {
-        context.pushReplacement('/friends/$splitId/add-expense',
-            extra: SharedExpensePrefill(
-              title: (json['title'] as String?)?.trim(),
-              amountMinor: (json['amountMinor'] as num?)?.toInt().abs(),
-              method: SplitMethod.values
-                  .where((m) => m.name == json['splitMethod'])
-                  .firstOrNull,
-            ));
-        return;
+      switch (outcome) {
+        // Splits always go to review — they need an account + friend confirmation.
+        case VoiceSplit(:final connectionId, :final prefill):
+          context.pushReplacement('/friends/$connectionId/add-expense',
+              extra: prefill);
+        case VoiceAutoCreate(:final txn):
+          final writer = ref.read(transactionWriterProvider);
+          if (writer == null) {
+            context.pushReplacement('/add',
+                extra: AddTransactionArgs(template: txn));
+            return;
+          }
+          final messenger = ScaffoldMessenger.of(context);
+          await writer.create(txn);
+          if (!mounted) return;
+          context.pop();
+          messenger.showSnackBar(SnackBar(
+            content: Text(
+                '${txn.kind.label} saved · ${MoneyFormatter.magnitude(txn.amount)}'),
+            behavior: SnackBarBehavior.floating,
+          ));
+        case VoiceReview(:final txn):
+          context.pushReplacement('/add',
+              extra: AddTransactionArgs(template: txn));
       }
-      final txn = buildVoiceTransaction(json, repo);
-      final confidence = (json['confidence'] as num?)?.toDouble() ?? 0;
-      final writer = ref.read(transactionWriterProvider);
-      // Auto-create only when the parse is confident AND complete (amount +
-      // the money-holding account resolved); otherwise fall through to the
-      // prefilled form so the user fills the gap and reviews.
-      if (writer != null && isAutoCreatable(txn, confidence)) {
-        final messenger = ScaffoldMessenger.of(context);
-        await writer.create(txn);
-        if (!mounted) return;
-        context.pop();
-        messenger.showSnackBar(SnackBar(
-          content: Text(
-              '${txn.kind.label} saved · ${MoneyFormatter.magnitude(txn.amount)}'),
-          behavior: SnackBarBehavior.floating,
-        ));
-        return;
-      }
-      context.pushReplacement('/add', extra: AddTransactionArgs(template: txn));
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _phase = _Phase.error;
         _error = "Couldn't read that — try again or add it manually.";
       });
-    }
-  }
-
-  /// (payload, live-ids) of the user's friend connections for the LLM to match
-  /// a spoken friend name against. Empty when not signed in with a connection.
-  Future<(List<Map<String, String>>, Set<String>)> _connections() async {
-    final me = ref.read(sharedUserProvider);
-    if (me == null) return (<Map<String, String>>[], <String>{});
-    try {
-      final ledger = await ref.read(sharedLedgerProvider.future);
-      final payload = <Map<String, String>>[];
-      final ids = <String>{};
-      for (final c in ledger.connections) {
-        final friendUid = c.otherUid(me.uid);
-        payload.add({'id': c.id, 'name': c.displayName(friendUid)});
-        ids.add(c.id);
-      }
-      return (payload, ids);
-    } catch (_) {
-      return (<Map<String, String>>[], <String>{});
     }
   }
 
@@ -366,4 +325,85 @@ LedgerTransaction buildVoiceTransaction(
     tagId: kind == TransactionKind.transfer ? null : tagId,
     creationSource: CreationSource.manual,
   );
+}
+
+/// What a parsed voice transcript resolved to. The caller navigates — the
+/// full-screen capture replaces its route, the push-to-talk overlay pushes —
+/// so the classification lives here once and both surfaces share it.
+sealed class VoiceOutcome {
+  const VoiceOutcome();
+}
+
+class VoiceSplit extends VoiceOutcome {
+  const VoiceSplit(this.connectionId, this.prefill);
+  final String connectionId;
+  final SharedExpensePrefill prefill;
+}
+
+class VoiceAutoCreate extends VoiceOutcome {
+  const VoiceAutoCreate(this.txn);
+  final LedgerTransaction txn;
+}
+
+class VoiceReview extends VoiceOutcome {
+  const VoiceReview(this.txn);
+  final LedgerTransaction txn;
+}
+
+/// Sends [transcript] to `parseVoiceTransaction` and classifies the result:
+/// a real friend split, an auto-creatable transaction, or a review draft.
+/// Throws on network/parse failure — the caller shows the error.
+Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
+  final repo = ref.read(ledgerRepositoryProvider);
+  final (connPayload, liveConnIds) = await _voiceConnections(ref);
+  final callable = FirebaseFunctions.instanceFor(region: 'asia-south1')
+      .httpsCallable('parseVoiceTransaction');
+  final res = await callable.call<Map<String, dynamic>>({
+    'transcript': transcript,
+    'accounts': voiceAccountsPayload(repo),
+    'tags': [
+      for (final t in repo.tags) {'id': t.id, 'name': t.name},
+    ],
+    'connections': connPayload,
+  });
+  final json = Map<String, dynamic>.from(res.data);
+  final splitId = resolveSplitTarget(json, liveConnIds);
+  if (splitId != null) {
+    return VoiceSplit(
+      splitId,
+      SharedExpensePrefill(
+        title: (json['title'] as String?)?.trim(),
+        amountMinor: (json['amountMinor'] as num?)?.toInt().abs(),
+        method: SplitMethod.values
+            .where((m) => m.name == json['splitMethod'])
+            .firstOrNull,
+      ),
+    );
+  }
+  final txn = buildVoiceTransaction(json, repo);
+  final confidence = (json['confidence'] as num?)?.toDouble() ?? 0;
+  return isAutoCreatable(txn, confidence)
+      ? VoiceAutoCreate(txn)
+      : VoiceReview(txn);
+}
+
+/// (payload, live-ids) of the user's friend connections for the LLM to match
+/// a spoken friend name against. Empty when not signed in with a connection.
+Future<(List<Map<String, String>>, Set<String>)> _voiceConnections(
+    WidgetRef ref) async {
+  final me = ref.read(sharedUserProvider);
+  if (me == null) return (<Map<String, String>>[], <String>{});
+  try {
+    final ledger = await ref.read(sharedLedgerProvider.future);
+    final payload = <Map<String, String>>[];
+    final ids = <String>{};
+    for (final c in ledger.connections) {
+      final friendUid = c.otherUid(me.uid);
+      payload.add({'id': c.id, 'name': c.displayName(friendUid)});
+      ids.add(c.id);
+    }
+    return (payload, ids);
+  } catch (_) {
+    return (<Map<String, String>>[], <String>{});
+  }
 }
