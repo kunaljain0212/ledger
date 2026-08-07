@@ -35,12 +35,29 @@ class SharedExpensePrefill {
     this.title,
     this.amountMinor,
     this.method,
+    this.payFrom,
+    this.tagId,
+    this.payerShareMinor,
+    this.friendShareMinor,
+    this.payerWeight,
+    this.friendWeight,
     this.replaces,
     this.editing,
   }) : assert(replaces == null || editing == null);
   final String? title;
   final int? amountMinor;
   final SplitMethod? method;
+  final AccountRef? payFrom;
+  final String? tagId;
+
+  /// Exact-split shares in paise (for [SplitMethod.exact]).
+  final int? payerShareMinor;
+  final int? friendShareMinor;
+
+  /// Ratio-split whole-number parts (for [SplitMethod.ratio]).
+  final int? payerWeight;
+  final int? friendWeight;
+
   final LedgerTransaction? replaces;
   final SharedExpense? editing;
 }
@@ -119,7 +136,18 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
             : '$r.${paise.toString().padLeft(2, '0')}';
       }
       if (p.method != null) _method = p.method!;
-      _tagId = p.replaces?.tagId;
+      if (p.payFrom != null) _account = p.payFrom;
+      _tagId = p.tagId ?? p.replaces?.tagId;
+      // Exact/ratio splits: prefill the per-person amounts / weights so a
+      // spoken "I paid 600, Ketan 400" or "split 2:1" lands ready to save.
+      if (p.payerShareMinor != null) _exactMe.text = _majorText(p.payerShareMinor!);
+      if (p.friendShareMinor != null) {
+        _exactFriend.text = _majorText(p.friendShareMinor!);
+      }
+      if (p.payerWeight != null && p.payerWeight! > 0) _weightMe = p.payerWeight!;
+      if (p.friendWeight != null && p.friendWeight! > 0) {
+        _weightFriend = p.friendWeight!;
+      }
       final editing = p.editing;
       if (editing != null) {
         _title.text = editing.title;

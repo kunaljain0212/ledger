@@ -14,6 +14,7 @@ LedgerRepository _repo() => InMemoryLedgerRepository(
         ],
         subAccounts: const [
           SubAccount(id: 's_sav', accountId: 'a_hdfc', name: 'Savings'),
+          SubAccount(id: 's_curr', accountId: 'a_hdfc', name: 'Current'),
         ],
         tags: const [Tag(id: 't_transport', name: 'Transport')],
       ),
@@ -49,6 +50,23 @@ void main() {
 
     expect(txn.destination?.subAccountId, 's_sav');
     expect(txn.source, isNull);
+  });
+
+  test('transfer maps both ends: source -> destination, no tag', () {
+    final txn = buildVoiceTransaction({
+      'kind': 'transfer',
+      'amountMinor': 500000,
+      'subAccountId': 's_sav',
+      'toSubAccountId': 's_curr',
+      'tagId': 't_transport', // ignored for transfers
+      'title': 'Move to current',
+      'confidence': 0.9,
+    }, _repo());
+
+    expect(txn.kind, TransactionKind.transfer);
+    expect(txn.source?.subAccountId, 's_sav');
+    expect(txn.destination?.subAccountId, 's_curr');
+    expect(txn.tagId, isNull);
   });
 
   test('unknown account/tag ids are dropped so the form forces a pick', () {
@@ -136,8 +154,20 @@ void main() {
       expect(isAutoCreatable(expense(kind: 'income'), 0.9), isTrue);
     });
 
-    test('transfer never auto-creates (needs two accounts)', () {
+    test('transfer with only one account → review', () {
       expect(isAutoCreatable(expense(kind: 'transfer'), 0.99), isFalse);
+    });
+
+    test('transfer with two distinct accounts → auto-creates', () {
+      final txn = buildVoiceTransaction({
+        'kind': 'transfer',
+        'amountMinor': 500000,
+        'subAccountId': 's_sav',
+        'toSubAccountId': 's_curr',
+        'title': 'x',
+        'confidence': 0.95,
+      }, _repo());
+      expect(isAutoCreatable(txn, 0.95), isTrue);
     });
   });
 }

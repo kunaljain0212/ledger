@@ -351,7 +351,12 @@ export const parseVoiceTransaction = onCall(
                 subAccountId: {
                   type: ["string", "null"],
                   description:
-                    "subAccountId of the account the user named, or null if not stated / ambiguous",
+                    "subAccountId of the account the user named (for a transfer, the SOURCE / from account), or null if not stated / ambiguous",
+                },
+                toSubAccountId: {
+                  type: ["string", "null"],
+                  description:
+                    "transfer only: the DESTINATION subAccountId money moves TO (subAccountId -> toSubAccountId); null for non-transfers or if not stated",
                 },
                 title: {
                   type: "string",
@@ -372,6 +377,22 @@ export const parseVoiceTransaction = onCall(
                   type: ["string", "null"],
                   enum: ["equal", "exact", "ratio", null],
                   description: "how to split; default equal",
+                },
+                payerShareMinor: {
+                  type: ["integer", "null"],
+                  description:
+                    "exact split only: the speaker's own share in paise; null otherwise",
+                },
+                friendShareMinor: {
+                  type: ["integer", "null"],
+                  description:
+                    "exact split only: the friend's share in paise (payerShareMinor + friendShareMinor = amountMinor); null otherwise",
+                },
+                splitRatio: {
+                  type: ["array", "null"],
+                  items: { type: "integer" },
+                  description:
+                    "ratio split only: [payerParts, friendParts], e.g. [2,1] for a 2:1 split; null otherwise",
                 },
                 confidence: {
                   type: "number",
@@ -406,9 +427,9 @@ export const parseVoiceTransaction = onCall(
             "- Investments: mutual fund, SIP, stocks, ETF, FD, RD (an 'investment'-type account does NOT force this tag)\n" +
             "- Dharam: temple/religious donation, puja, pandit (never infer from a name)\n" +
             "Merchant follows purpose: 'groceries from Amazon' -> Groceries; 'headphones from Amazon' -> Shopping. Prefer a more specific custom tag when it clearly fits. If nothing fits, tagId=null — don't force one.\n\n" +
-            "KIND: expense by default; income (salary/received), transfer (move between own accounts), refund. A card payment is an expense, not a transfer.\n\n" +
+            "KIND: expense by default; income (salary/received), transfer (move between own accounts), refund. A card payment is an expense, not a transfer. TRANSFER: subAccountId=source (from), toSubAccountId=destination (to); both must be real, distinct accounts.\n\n" +
             "AMOUNT: amountMinor = positive paise (₹120 -> 12000). For a split it's the TOTAL amount, not the user's share. Never negative, never invented.\n\n" +
-            "SPLIT: isSplit=true ONLY when sharing/splitting is explicit ('split with', 'share with', 'between me and X'). Then connectionId=matching friend (null if ambiguous), splitMethod=equal unless exact amounts (exact) or proportions (ratio) are given. 'dinner with Ketan' or 'gift for Ketan' are NOT splits.\n\n" +
+            "SPLIT: isSplit=true ONLY when sharing/splitting is explicit ('split with', 'share with', 'between me and X'). Then connectionId=matching friend (null if ambiguous). splitMethod: equal by default; exact when per-person amounts are stated (set payerShareMinor + friendShareMinor in paise, summing to amountMinor); ratio when proportions are stated (set splitRatio [payerParts, friendParts], e.g. '2:1'/'twice as much'->[2,1]). 'dinner with Ketan' or 'gift for Ketan' are NOT splits.\n\n" +
             "TITLE: short, what it was for ('Auto ride', 'Dinner', 'ChatGPT'). No account or friend names.\n" +
             "CONFIDENCE 0..1: high when details + id matches are clear (don't lower it for informal wording like 'Axis CC'); lower when something is genuinely ambiguous or missing.\n\n" +
             `Accounts: ${JSON.stringify(accounts)}\n` +
@@ -451,6 +472,19 @@ export const parseVoiceTransaction = onCall(
       "connectionId",
       connections.some((c: any) => c.id === parsed.connectionId),
     );
+    dropUnknownId(
+      "toSubAccountId",
+      accounts.some((a: any) => a.subAccountId === parsed.toSubAccountId),
+    );
+
+    // Transfer invariant: a destination only makes sense for a transfer, and it
+    // must differ from the source.
+    if (
+      parsed.kind !== "transfer" ||
+      parsed.toSubAccountId === parsed.subAccountId
+    ) {
+      parsed.toSubAccountId = null;
+    }
 
     // Split invariants.
     if (!parsed.isSplit) {
@@ -458,6 +492,14 @@ export const parseVoiceTransaction = onCall(
       parsed.splitMethod = null;
     } else if (!parsed.splitMethod) {
       parsed.splitMethod = "equal";
+    }
+    // Split-number fields only apply to their own method.
+    if (parsed.splitMethod !== "exact") {
+      parsed.payerShareMinor = null;
+      parsed.friendShareMinor = null;
+    }
+    if (parsed.splitMethod !== "ratio" || !Array.isArray(parsed.splitRatio)) {
+      parsed.splitRatio = null;
     }
 
     if (!Number.isInteger(parsed.amountMinor) || parsed.amountMinor <= 0) {

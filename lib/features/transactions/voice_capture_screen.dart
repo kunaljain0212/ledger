@@ -276,6 +276,11 @@ bool isAutoCreatable(LedgerTransaction txn, double confidence) {
     case TransactionKind.income:
     case TransactionKind.refund:
       return txn.destination != null;
+    case TransactionKind.transfer:
+      // A transfer needs both ends resolved and distinct.
+      return txn.source != null &&
+          txn.destination != null &&
+          txn.source!.subAccountId != txn.destination!.subAccountId;
     default:
       return false;
   }
@@ -294,19 +299,13 @@ LedgerTransaction buildVoiceTransaction(
   final amountMinor = (json['amountMinor'] as num?)?.toInt().abs() ?? 0;
 
   // Only trust ids that actually exist in the user's current data.
-  final subId = json['subAccountId'] as String?;
-  final sub = repo.subById(subId);
-  final ref = sub == null
-      ? null
-      : AccountRef(
-          accountId: sub.accountId,
-          subAccountId: sub.id,
-          label: '${repo.accountById(sub.accountId)?.name ?? ''} · ${sub.name}',
-        );
+  final ref = _voiceAccountRef(repo, json['subAccountId'] as String?);
+  final toRef = _voiceAccountRef(repo, json['toSubAccountId'] as String?);
   final tagId = repo.tagById(json['tagId'] as String?)?.id;
 
   final isDestinationKind =
       kind == TransactionKind.income || kind == TransactionKind.refund;
+  final isTransfer = kind == TransactionKind.transfer;
   final title = (json['title'] as String?)?.trim();
   final note = (json['note'] as String?)?.trim();
 
@@ -320,11 +319,27 @@ LedgerTransaction buildVoiceTransaction(
         : 'INR',
     date: DateTime.now(),
     description: (note == null || note.isEmpty) ? null : note,
+    // Transfer moves source -> destination; income/refund land in destination;
+    // everything else leaves from source.
     source: isDestinationKind ? null : ref,
-    destination: isDestinationKind ? ref : null,
-    tagId: kind == TransactionKind.transfer ? null : tagId,
+    destination: isTransfer ? toRef : (isDestinationKind ? ref : null),
+    tagId: isTransfer ? null : tagId,
     creationSource: CreationSource.manual,
   );
+}
+
+/// Resolves a model-returned subAccountId to an [AccountRef], or null when the
+/// id is absent or doesn't exist in the user's live accounts (never trust an id
+/// we didn't supply).
+AccountRef? _voiceAccountRef(LedgerRepository repo, String? subId) {
+  final sub = repo.subById(subId);
+  return sub == null
+      ? null
+      : AccountRef(
+          accountId: sub.accountId,
+          subAccountId: sub.id,
+          label: '${repo.accountById(sub.accountId)?.name ?? ''} · ${sub.name}',
+        );
 }
 
 /// What a parsed voice transcript resolved to. The caller navigates — the
@@ -367,8 +382,12 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
     'connections': connPayload,
   });
   final json = Map<String, dynamic>.from(res.data);
+  final txn = buildVoiceTransaction(json, repo);
   final splitId = resolveSplitTarget(json, liveConnIds);
   if (splitId != null) {
+    // splitRatio is [payerParts, friendParts] when the model parsed a ratio.
+    final ratio = json['splitRatio'];
+    final hasRatio = ratio is List && ratio.length == 2;
     return VoiceSplit(
       splitId,
       SharedExpensePrefill(
@@ -377,10 +396,19 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
         method: SplitMethod.values
             .where((m) => m.name == json['splitMethod'])
             .firstOrNull,
+        // Reuse the same account/tag resolution as a non-split draft so a
+        // split doesn't silently drop what the model already matched. A split
+        // is an expense, but guard the kind: if the model mis-kinded it the
+        // account lands in destination, so fall back to it.
+        payFrom: txn.source ?? txn.destination,
+        tagId: txn.tagId,
+        payerShareMinor: (json['payerShareMinor'] as num?)?.toInt().abs(),
+        friendShareMinor: (json['friendShareMinor'] as num?)?.toInt().abs(),
+        payerWeight: hasRatio ? (ratio[0] as num?)?.toInt() : null,
+        friendWeight: hasRatio ? (ratio[1] as num?)?.toInt() : null,
       ),
     );
   }
-  final txn = buildVoiceTransaction(json, repo);
   final confidence = (json['confidence'] as num?)?.toDouble() ?? 0;
   return isAutoCreatable(txn, confidence)
       ? VoiceAutoCreate(txn)
