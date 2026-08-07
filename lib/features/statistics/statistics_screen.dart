@@ -88,7 +88,7 @@ class StatisticsScreen extends ConsumerWidget {
                       value: hidden
                           ? MoneyFormatter.hiddenMask
                           : MoneyFormatter.magnitude(Money(stats.avgDailyMinor)),
-                      sub: '${stats.daysRecorded} days recorded')),
+                      sub: '${stats.daysRecorded} days')),
             ]),
           ),
           const SizedBox(height: 22),

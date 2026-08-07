@@ -271,7 +271,12 @@ class TransactionWriter {
       case TransactionKind.refund:
         return {if (txn.destination != null) txn.destination!: amt};
       case TransactionKind.adjustment:
-        return {if (txn.destination != null) txn.destination!: amt};
+        // Corrections surface as adjustments: a rise credits `destination`, a
+        // drop debits `source`. Handle both so historical walk-back is exact.
+        return {
+          if (txn.source != null) txn.source!: -amt,
+          if (txn.destination != null) txn.destination!: amt,
+        };
       case TransactionKind.settlement:
         // One-sided real cash movement to/from an external person: debtor
         // side has a source (−amt), creditor side has a destination (+amt).

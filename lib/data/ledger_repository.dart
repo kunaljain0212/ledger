@@ -5,6 +5,8 @@ import '../domain/models/card_statement.dart';
 import '../domain/models/ledger_transaction.dart';
 import '../domain/models/recurring_rule.dart';
 import '../domain/models/tag.dart';
+import '../domain/recurrence.dart' show recurrenceToday;
+import 'firestore/transaction_writer.dart' show TransactionWriter;
 import 'ledger_data.dart';
 
 /// Abstraction over the ledger data source. The UI depends only on this
@@ -33,6 +35,12 @@ abstract interface class LedgerRepository {
 
   /// Derived current balance of an account = sum of its sub-account balances.
   Money accountBalance(String accountId);
+
+  /// Reconstructed balance of [accountId] as at end-of-day [asOf], by walking
+  /// current balances back over every transaction dated after [asOf]. Balance
+  /// corrections surface as dated `adjustment` transactions, so they are folded
+  /// in too — the as-on figure matches what the account actually read then.
+  Money accountBalanceAsOf(String accountId, DateTime asOf);
 
   /// Transactions whose source or destination touches [accountId].
   List<LedgerTransaction> transactionsForAccount(String accountId);
@@ -125,6 +133,25 @@ class InMemoryLedgerRepository implements LedgerRepository {
       total += s.currentBalanceMinor;
     }
     return Money(total, currency: currency);
+  }
+
+  @override
+  Money accountBalanceAsOf(String accountId, DateTime asOf) {
+    final subs =
+        _data.subAccounts.where((s) => s.accountId == accountId).toList();
+    if (subs.isEmpty) return Money.zeroINR;
+    var total = 0;
+    for (final s in subs) {
+      total += s.currentBalanceMinor;
+    }
+    for (final t in transactions) {
+      final day = DateTime(t.date.year, t.date.month, t.date.day);
+      if (!day.isAfter(asOf)) continue; // keep effects on/before asOf
+      for (final e in TransactionWriter.balanceDeltas(t).entries) {
+        if (e.key.accountId == accountId) total -= e.value; // reverse it out
+      }
+    }
+    return Money(total, currency: subs.first.currency);
   }
 
   @override
@@ -351,9 +378,13 @@ class Statistics {
     final largest = inMonth.where((t) => t.kind == TransactionKind.expense).toList()
       ..sort((a, b) => b.analyticsMinor.compareTo(a.analyticsMinor));
 
-    // Average daily spend over the distinct recorded days in the window.
-    final days = inMonth.map((t) => '${t.date.year}-${t.date.month}-${t.date.day}').toSet();
-    final daysRecorded = days.isEmpty ? 0 : days.length;
+    // Average daily spend over elapsed calendar days in the window (up to
+    // today for the current month), not just days with a recorded transaction.
+    final today = recurrenceToday();
+    final winStart = DateTime((startMonth ?? month).year, (startMonth ?? month).month);
+    final winEnd = DateTime(month.year, month.month + 1, 0); // last day of hi month
+    final effEnd = winEnd.isAfter(today) ? today : winEnd;
+    final daysRecorded = effEnd.isBefore(winStart) ? 0 : effEnd.difference(winStart).inDays + 1;
     final avgDaily = daysRecorded == 0
         ? 0
         : (summary.monthSpending.minorUnits / daysRecorded).round();

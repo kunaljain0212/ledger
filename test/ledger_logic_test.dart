@@ -190,6 +190,46 @@ void main() {
     });
   });
 
+  group('accountBalanceAsOf (historical reconstruction)', () {
+    LedgerTransaction dated(TransactionKind k, DateTime d,
+            {AccountRef? src, AccountRef? dst, int amount = 0}) =>
+        LedgerTransaction(
+            id: '${k.name}_${d.millisecondsSinceEpoch}',
+            kind: k,
+            title: 't',
+            amountMinor: amount,
+            date: d,
+            source: src,
+            destination: dst);
+
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: const [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+      subAccounts: const [
+        SubAccount(id: 'sav', accountId: 'bank', name: 'Savings', currentBalanceMinor: 5000000),
+      ],
+      tags: const [],
+      transactions: [
+        dated(TransactionKind.income, DateTime(2026, 8, 3),
+            dst: _ref('bank', 'sav'), amount: 100000),
+        dated(TransactionKind.expense, DateTime(2026, 8, 10),
+            src: _ref('bank', 'sav'), amount: 30000),
+        // A downward balance correction (source-only adjustment) in August.
+        dated(TransactionKind.adjustment, DateTime(2026, 8, 20),
+            src: _ref('bank', 'sav'), amount: 50000),
+      ],
+    ));
+
+    test('walks August movements back out of the July-end balance', () {
+      // Current 5,000,000; August net = +100,000 − 30,000 − 50,000 = +20,000.
+      expect(repo.accountBalanceAsOf('bank', DateTime(2026, 7, 31)).minorUnits, 4980000);
+    });
+
+    test('an as-on date on/after the last movement equals the live balance', () {
+      expect(repo.accountBalanceAsOf('bank', DateTime(2026, 8, 31)).minorUnits, 5000000);
+      expect(repo.accountBalanceAsOf('bank', DateTime(2026, 8, 20)).minorUnits, 5000000);
+    });
+  });
+
   group('currentMonth derivation', () {
     test('is the first day of the recurrence-today month', () {
       final today = recurrenceToday();

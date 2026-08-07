@@ -32,6 +32,10 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
   String _query = '';
   final _searchCtrl = TextEditingController();
 
+  /// Null = live/today. Otherwise the end-of-day date the balances are shown as
+  /// of (always a month-end, chosen via [_pickAsOf]).
+  DateTime? _asOf;
+
   @override
   void dispose() {
     _searchCtrl.dispose();
@@ -103,6 +107,8 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                       onTap: () => setState(() => _filter = _filters[i])),
                 ),
               ),
+              const SizedBox(height: 10),
+              _AsOfBar(asOf: _asOf, onTap: _pickAsOf, onClear: () => setState(() => _asOf = null)),
             ]),
           ),
           const SizedBox(height: 18),
@@ -127,7 +133,7 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
               ),
             ),
           for (final g in groups) ...[
-            _Group(title: g.$1, isCard: g.$2, accounts: g.$3, repo: repo, hidden: hidden),
+            _Group(title: g.$1, isCard: g.$2, accounts: g.$3, repo: repo, hidden: hidden, asOf: _asOf),
             const SizedBox(height: 18),
           ],
           if (repo.archivedAccounts.isNotEmpty)
@@ -138,6 +144,64 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                   onTap: () => _showArchived(context, repo.archivedAccounts)),
             ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _pickAsOf() async {
+    // Month-ends for the trailing 24 months, newest first.
+    final anchor = currentMonth; // first-of-current-month
+    final options = <DateTime>[
+      for (var i = 0; i < 24; i++) DateTime(anchor.year, anchor.month - i + 1, 0),
+    ];
+    final picked = await showModalBottomSheet<DateTime>(
+      context: context,
+      backgroundColor: AppColors.canvas,
+      barrierColor: AppColors.scrim,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.sheet))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Insets.xl, 16, Insets.xl, 8),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Balances as on', style: AppType.sans(16, weight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text('End-of-month snapshot, reconstructed from your transactions.',
+                style: AppType.sans(12, color: AppColors.textTertiary)),
+            const SizedBox(height: 12),
+            Flexible(
+              child: ListView(shrinkWrap: true, children: [
+                _asOfRow(ctx, 'Today (live)', null),
+                for (final d in options) _asOfRow(ctx, _asOfLabel(d), d),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (picked != null) {
+      setState(() => _asOf = picked == _clearSentinel ? null : picked);
+    }
+  }
+
+  // Non-null return value standing in for the "Today (live)" choice, so a real
+  // selection is distinguishable from dismissing the sheet (both otherwise null).
+  static final _clearSentinel = DateTime.utc(1970);
+
+  static const _monthAbbr = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  static String _asOfLabel(DateTime d) => '${_monthAbbr[d.month - 1]} ${d.year}';
+
+  Widget _asOfRow(BuildContext ctx, String label, DateTime? value) {
+    final selected = _asOf == value;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(ctx).pop(value ?? _clearSentinel),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        child: Row(children: [
+          Expanded(child: Text(label, style: AppType.sans(14, weight: FontWeight.w500))),
+          if (selected) const Icon(Icons.check, size: 18, color: AppColors.green),
+        ]),
       ),
     );
   }
@@ -185,12 +249,14 @@ class _Group extends StatelessWidget {
       required this.isCard,
       required this.accounts,
       required this.repo,
-      required this.hidden});
+      required this.hidden,
+      required this.asOf});
   final String title;
   final bool isCard;
   final List<Account> accounts;
   final LedgerRepository repo;
   final bool hidden;
+  final DateTime? asOf;
 
   @override
   Widget build(BuildContext context) {
@@ -198,7 +264,7 @@ class _Group extends StatelessWidget {
     // an overdrawn account reduces the subtotal instead of inflating it.
     var total = 0;
     for (final a in accounts) {
-      final bal = repo.accountBalance(a.id).minorUnits;
+      final bal = _balanceOf(repo, a.id, asOf).minorUnits;
       total += isCard ? bal.abs() : bal;
     }
     return Padding(
@@ -221,7 +287,7 @@ class _Group extends StatelessWidget {
           ),
         ),
         for (final a in accounts) ...[
-          _AccountCard(account: a, repo: repo, hidden: hidden),
+          _AccountCard(account: a, repo: repo, hidden: hidden, asOf: asOf),
           const SizedBox(height: 9),
         ],
       ]),
@@ -230,15 +296,16 @@ class _Group extends StatelessWidget {
 }
 
 class _AccountCard extends StatelessWidget {
-  const _AccountCard({required this.account, required this.repo, required this.hidden});
+  const _AccountCard({required this.account, required this.repo, required this.hidden, required this.asOf});
   final Account account;
   final LedgerRepository repo;
   final bool hidden;
+  final DateTime? asOf;
 
   @override
   Widget build(BuildContext context) {
     final subs = repo.subsOf(account.id).length;
-    final bal = repo.accountBalance(account.id);
+    final bal = _balanceOf(repo, account.id, asOf);
     final isCard = account.isCard;
     final limit = account.card?.limitMinor ?? 0;
     final outstanding = bal.minorUnits.abs();
@@ -305,6 +372,55 @@ class _AccountCard extends StatelessWidget {
       ]),
       ),
     );
+  }
+}
+
+/// Live balance when [asOf] is null, otherwise the reconstructed as-on balance.
+Money _balanceOf(LedgerRepository repo, String accountId, DateTime? asOf) =>
+    asOf == null ? repo.accountBalance(accountId) : repo.accountBalanceAsOf(accountId, asOf);
+
+/// Pill row showing/choosing the "balances as on" date. Live by default.
+class _AsOfBar extends StatelessWidget {
+  const _AsOfBar({required this.asOf, required this.onTap, required this.onClear});
+  final DateTime? asOf;
+  final VoidCallback onTap;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = asOf != null;
+    final label = active
+        ? 'As on ${_AccountsScreenState._asOfLabel(asOf!)}'
+        : 'As on today';
+    return Row(children: [
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+              color: active ? AppColors.inkCard : AppColors.surface,
+              borderRadius: BorderRadius.circular(Radii.badge),
+              border: Border.all(color: active ? AppColors.inkCard : AppColors.hairline)),
+          child: Row(children: [
+            Icon(Icons.event, size: 14, color: active ? AppColors.textOnInk : AppColors.textSecondary),
+            const SizedBox(width: 7),
+            Text(label,
+                style: AppType.sans(12.5,
+                    weight: FontWeight.w600,
+                    color: active ? AppColors.textOnInk : AppColors.textSecondary)),
+          ]),
+        ),
+      ),
+      if (active) ...[
+        const SizedBox(width: 8),
+        GestureDetector(
+          onTap: onClear,
+          child: Text('Reset',
+              style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.green)),
+        ),
+      ],
+    ]);
   }
 }
 
