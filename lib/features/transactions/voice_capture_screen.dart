@@ -9,13 +9,13 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
-import '../../core/money/money_formatter.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
+import '../../domain/shared/shared_models.dart';
 import '../../domain/shared/split_math.dart';
 import '../friends/add_shared_expense_screen.dart';
 import 'add_transaction_screen.dart';
@@ -123,10 +123,21 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
       final outcome = await runVoiceParse(ref, transcript);
       if (!mounted) return;
       switch (outcome) {
-        // Splits always go to review — they need an account + friend confirmation.
+        // Exact/ratio or unresolved splits go to review; a confident equal
+        // split auto-saves and lands on its detail screen.
         case VoiceSplit(:final connectionId, :final prefill):
           context.pushReplacement('/friends/$connectionId/add-expense',
               extra: prefill);
+        case VoiceAutoSplit():
+          final se = await createVoiceSplit(ref, outcome);
+          if (!mounted) return;
+          if (se == null) {
+            context.pushReplacement(
+                '/friends/${outcome.connection.id}/add-expense',
+                extra: reviewPrefillFor(outcome));
+          } else {
+            context.pushReplacement('/txn/t_se_${se.id}');
+          }
         case VoiceAutoCreate(:final txn):
           final writer = ref.read(transactionWriterProvider);
           if (writer == null) {
@@ -134,15 +145,11 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
                 extra: AddTransactionArgs(template: txn));
             return;
           }
-          final messenger = ScaffoldMessenger.of(context);
           await writer.create(txn);
           if (!mounted) return;
-          context.pop();
-          messenger.showSnackBar(SnackBar(
-            content: Text(
-                '${txn.kind.label} saved · ${MoneyFormatter.magnitude(txn.amount)}'),
-            behavior: SnackBarBehavior.floating,
-          ));
+          // Land on the saved transaction's detail screen (same one the
+          // Activity tab opens) instead of a fleeting snackbar.
+          context.pushReplacement('/txn/${txn.id}');
         case VoiceReview(:final txn):
           context.pushReplacement('/add',
               extra: AddTransactionArgs(template: txn));
@@ -355,6 +362,26 @@ class VoiceSplit extends VoiceOutcome {
   final SharedExpensePrefill prefill;
 }
 
+/// A confident, equal, account-resolved split that is safe to create without
+/// review. Carries exactly what `SharedWriter.createSharedExpense` needs; the
+/// caller writes it and opens the resulting expense's detail screen.
+class VoiceAutoSplit extends VoiceOutcome {
+  const VoiceAutoSplit({
+    required this.connection,
+    required this.title,
+    required this.totalMinor,
+    required this.tagId,
+    required this.payerAccount,
+    required this.shares,
+  });
+  final Connection connection;
+  final String title;
+  final int totalMinor;
+  final String? tagId;
+  final AccountRef payerAccount;
+  final List<ParticipantShare> shares;
+}
+
 class VoiceAutoCreate extends VoiceOutcome {
   const VoiceAutoCreate(this.txn);
   final LedgerTransaction txn;
@@ -385,6 +412,50 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
   final txn = buildVoiceTransaction(json, repo);
   final splitId = resolveSplitTarget(json, liveConnIds);
   if (splitId != null) {
+    final method = SplitMethod.values
+        .where((m) => m.name == json['splitMethod'])
+        .firstOrNull;
+    final payFrom = txn.source ?? txn.destination;
+    final confidence = (json['confidence'] as num?)?.toDouble() ?? 0;
+    final total = (json['amountMinor'] as num?)?.toInt().abs() ?? 0;
+    final title = (json['title'] as String?)?.trim();
+
+    // Auto-create only a confident, EQUAL, account-resolved split — exact/ratio
+    // or anything unresolved still goes to review, since a wrong number on a
+    // friend's ledger is worse than one extra tap.
+    if (method == SplitMethod.equal &&
+        confidence >= 0.8 &&
+        payFrom != null &&
+        total > 0) {
+      final me = ref.read(sharedUserProvider);
+      final conn = me == null
+          ? null
+          : (await ref.read(sharedLedgerProvider.future))
+              .connections
+              .where((c) => c.id == splitId)
+              .firstOrNull;
+      if (me != null && conn != null) {
+        final friendUid = conn.otherUid(me.uid);
+        final result = computeShares(
+          totalMinor: total,
+          method: SplitMethod.equal,
+          participants: [SplitParticipant(me.uid), SplitParticipant(friendUid)],
+          payerId: me.uid,
+        );
+        return VoiceAutoSplit(
+          connection: conn,
+          title: (title == null || title.isEmpty) ? 'Shared expense' : title,
+          totalMinor: total,
+          tagId: txn.tagId,
+          payerAccount: payFrom,
+          shares: [
+            for (final e in result.shares.entries)
+              ParticipantShare(uid: e.key, amountMinor: e.value),
+          ],
+        );
+      }
+    }
+
     // splitRatio is [payerParts, friendParts] when the model parsed a ratio.
     final ratio = json['splitRatio'];
     final hasRatio = ratio is List && ratio.length == 2;
@@ -414,6 +485,34 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
       ? VoiceAutoCreate(txn)
       : VoiceReview(txn);
 }
+
+/// Writes an auto-split shared expense and returns it, or null when no shared
+/// writer is available (not signed in) — the caller then falls back to review.
+Future<SharedExpense?> createVoiceSplit(
+    WidgetRef ref, VoiceAutoSplit s) async {
+  final writer = ref.read(sharedWriterProvider);
+  if (writer == null) return null;
+  return writer.createSharedExpense(
+    connection: s.connection,
+    title: s.title,
+    currency: 'INR',
+    totalMinor: s.totalMinor,
+    date: DateTime.now(),
+    method: SplitMethod.equal,
+    shares: s.shares,
+    payerAccount: s.payerAccount,
+    tagId: s.tagId,
+  );
+}
+
+/// Review prefill used when an auto-split can't be written directly.
+SharedExpensePrefill reviewPrefillFor(VoiceAutoSplit s) => SharedExpensePrefill(
+      title: s.title,
+      amountMinor: s.totalMinor,
+      method: SplitMethod.equal,
+      payFrom: s.payerAccount,
+      tagId: s.tagId,
+    );
 
 /// (payload, live-ids) of the user's friend connections for the LLM to match
 /// a spoken friend name against. Empty when not signed in with a connection.

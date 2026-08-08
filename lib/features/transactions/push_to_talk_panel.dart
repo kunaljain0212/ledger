@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
-import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -108,6 +107,15 @@ class _PushToTalkPanelState extends ConsumerState<PushToTalkPanel>
       switch (outcome) {
         case VoiceSplit(:final connectionId, :final prefill):
           context.push('/friends/$connectionId/add-expense', extra: prefill);
+        case VoiceAutoSplit():
+          final se = await createVoiceSplit(ref, outcome);
+          if (!mounted) break;
+          if (se == null) {
+            context.push('/friends/${outcome.connection.id}/add-expense',
+                extra: reviewPrefillFor(outcome));
+          } else {
+            context.push('/txn/t_se_${se.id}');
+          }
         case VoiceReview(:final txn):
           context.push('/add', extra: AddTransactionArgs(template: txn));
         case VoiceAutoCreate(:final txn):
@@ -115,15 +123,10 @@ class _PushToTalkPanelState extends ConsumerState<PushToTalkPanel>
           if (writer == null) {
             context.push('/add', extra: AddTransactionArgs(template: txn));
           } else {
-            final messenger = ScaffoldMessenger.of(context);
             await writer.create(txn);
-            if (mounted) {
-              messenger.showSnackBar(SnackBar(
-                content: Text(
-                    '${txn.kind.label} saved · ${MoneyFormatter.magnitude(txn.amount)}'),
-                behavior: SnackBarBehavior.floating,
-              ));
-            }
+            // Open the saved transaction's detail screen (same as tapping it
+            // in Activity) rather than a fleeting snackbar.
+            if (mounted) context.push('/txn/${txn.id}');
           }
       }
       widget.onClose();
