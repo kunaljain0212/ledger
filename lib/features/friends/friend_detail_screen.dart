@@ -14,7 +14,9 @@ import '../../data/providers.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/shared/balance_math.dart';
 import '../../domain/shared/shared_models.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
+import '../../widgets/sheets.dart';
 import 'add_shared_expense_screen.dart';
 import 'friends_ui.dart';
 
@@ -44,19 +46,38 @@ class _State extends ConsumerState<FriendDetailScreen> {
       backgroundColor: AppColors.canvas,
       body: SafeArea(
         bottom: false,
-        child: async.when(
-          loading: () =>
-              const Center(child: CircularProgressIndicator(color: AppColors.green)),
-          error: (e, _) => Center(child: Text('$e')),
-          data: (ledger) {
-            final conn = ledger.connections
-                .where((c) => c.id == widget.connectionId)
-                .firstOrNull;
-            if (conn == null || me == null) {
-              return const Center(child: Text('Friend not found'));
-            }
-            return _loaded(context, ledger, conn, me);
-          },
+        child: Column(
+          children: [
+            // Any background refetch (entering the screen, or after an action)
+            // is visible rather than silent, so numbers never appear to change
+            // on their own.
+            RefreshBar(active: async.isLoading),
+            Expanded(
+              child: RefreshIndicator(
+                color: AppColors.green,
+                onRefresh: () => refreshSharedLedger(ref),
+                child: async.when(
+                  loading: () => const _DetailSkeleton(),
+                  error: (e, _) => ListView(children: [
+                    const SizedBox(height: 40),
+                    Center(child: Text('$e')),
+                  ]),
+                  data: (ledger) {
+                    final conn = ledger.connections
+                        .where((c) => c.id == widget.connectionId)
+                        .firstOrNull;
+                    if (conn == null || me == null) {
+                      return ListView(children: const [
+                        SizedBox(height: 40),
+                        Center(child: Text('Friend not found')),
+                      ]);
+                    }
+                    return _loaded(context, ledger, conn, me);
+                  },
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -89,6 +110,7 @@ class _State extends ConsumerState<FriendDetailScreen> {
         .toList();
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 120),
       children: [
         Padding(
@@ -356,20 +378,37 @@ class _State extends ConsumerState<FriendDetailScreen> {
                 );
               }),
               const SizedBox(height: 8),
-              _sheetBtn('Cancel this expense', AppColors.terracotta, () async {
-                Navigator.pop(ctx);
-                await ref.read(sharedWriterProvider)!.cancelSharedExpense(e);
-                ref.invalidate(sharedLedgerProvider);
-              }),
+              BusyButton(
+                label: 'Cancel this expense',
+                color: AppColors.terracotta,
+                onTap: () async {
+                  final ok = await showLedgerConfirm(
+                    ctx,
+                    title: 'Cancel this split?',
+                    body:
+                        'The expense is struck through for both of you, your balance with them is recalculated, and the payment leaves your spending.',
+                    confirmLabel: 'Cancel split',
+                    keepLabel: 'Keep it',
+                  );
+                  if (!ok) return;
+                  await ref.read(sharedWriterProvider)!.cancelSharedExpense(e);
+                  await refreshSharedLedger(ref);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+              ),
             ] else if (disputed) ...[
               Text('You flagged this. Withdraw to restore it to your balance and spending.',
                   style: AppType.sans(12, color: AppColors.textSecondary, height: 1.5)),
               const SizedBox(height: 14),
-              _sheetBtn('Withdraw dispute', AppColors.green, () async {
-                Navigator.pop(ctx);
-                await ref.read(sharedWriterProvider)!.setShareDispute(e, disputed: false);
-                ref.invalidate(sharedLedgerProvider);
-              }),
+              BusyButton(
+                label: 'Withdraw dispute',
+                color: AppColors.green,
+                onTap: () async {
+                  await ref.read(sharedWriterProvider)!.setShareDispute(e, disputed: false);
+                  await refreshSharedLedger(ref);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+              ),
             ] else if (settleable) ...[
               Text('Dispute removes your share from the balance and your spending until resolved.',
                   style: AppType.sans(12, color: AppColors.textSecondary, height: 1.5)),
@@ -387,13 +426,17 @@ class _State extends ConsumerState<FriendDetailScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              _sheetBtn('Dispute this share', AppColors.amber, () async {
-                Navigator.pop(ctx);
-                await ref.read(sharedWriterProvider)!.setShareDispute(e,
-                    disputed: true,
-                    note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim());
-                ref.invalidate(sharedLedgerProvider);
-              }),
+              BusyButton(
+                label: 'Dispute this share',
+                color: AppColors.amber,
+                onTap: () async {
+                  await ref.read(sharedWriterProvider)!.setShareDispute(e,
+                      disputed: true,
+                      note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim());
+                  await refreshSharedLedger(ref);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+              ),
             ],
           ]),
         );
@@ -457,29 +500,23 @@ class _State extends ConsumerState<FriendDetailScreen> {
             const SizedBox(height: 8),
             _previewText(me.uid, friendUid, amountMinor(), iAmDebtor, conn),
             const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                    backgroundColor: valid ? AppColors.green : AppColors.fill,
-                    padding: const EdgeInsets.symmetric(vertical: 14)),
-                onPressed: valid ? () async {
-                  Navigator.pop(ctx);
-                  await ref.read(sharedWriterProvider)!.recordSettlement(
-                        connection: conn,
-                        fromUid: iAmDebtor ? me.uid : friendUid,
-                        toUid: iAmDebtor ? friendUid : me.uid,
-                        amountMinor: amountMinor(),
-                        currency: balance.currency,
-                        method: method,
-                        myAccount: method == SettlementMethod.outside ? null : account,
-                      );
-                  ref.invalidate(sharedLedgerProvider);
-                } : null,
-                child: Text('Record payment',
-                    style: AppType.sans(14, weight: FontWeight.w600,
-                        color: valid ? AppColors.textOnInk : AppColors.textQuaternary)),
-              ),
+            BusyButton(
+              label: 'Record payment',
+              color: AppColors.green,
+              enabled: valid,
+              onTap: () async {
+                await ref.read(sharedWriterProvider)!.recordSettlement(
+                      connection: conn,
+                      fromUid: iAmDebtor ? me.uid : friendUid,
+                      toUid: iAmDebtor ? friendUid : me.uid,
+                      amountMinor: amountMinor(),
+                      currency: balance.currency,
+                      method: method,
+                      myAccount: method == SettlementMethod.outside ? null : account,
+                    );
+                await refreshSharedLedger(ref);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
             ),
             const SizedBox(height: 6),
             Text('The other person confirms before the balance updates.',
@@ -537,10 +574,17 @@ class _State extends ConsumerState<FriendDetailScreen> {
         Row(children: [
           Expanded(child: _btn('Confirm', primary: true, onTap: () => _confirm(context, conn, s, me))),
           const SizedBox(width: 8),
-          Expanded(child: _btn('Reject', primary: false, onTap: () async {
-            await ref.read(sharedWriterProvider)!.rejectSettlement(s);
-            ref.invalidate(sharedLedgerProvider);
-          })),
+          Expanded(
+            child: BusyButton(
+              label: 'Reject',
+              outline: true,
+              fontSize: 13,
+              onTap: () async {
+                await ref.read(sharedWriterProvider)!.rejectSettlement(s);
+                await refreshSharedLedger(ref);
+              },
+            ),
+          ),
         ]),
       ]),
     );
@@ -578,23 +622,17 @@ class _State extends ConsumerState<FriendDetailScreen> {
                 if (a != null) setSheet(() => account = a);
               }, outline: true),
             const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                    backgroundColor: valid ? AppColors.green : AppColors.fill,
-                    padding: const EdgeInsets.symmetric(vertical: 14)),
-                onPressed: valid ? () async {
-                  Navigator.pop(ctx);
-                  await ref.read(sharedWriterProvider)!.confirmSettlement(s,
-                      method: method,
-                      myAccount: method == SettlementMethod.outside ? null : account);
-                  ref.invalidate(sharedLedgerProvider);
-                } : null,
-                child: Text('Confirm payment',
-                    style: AppType.sans(14, weight: FontWeight.w600,
-                        color: valid ? AppColors.textOnInk : AppColors.textQuaternary)),
-              ),
+            BusyButton(
+              label: 'Confirm payment',
+              color: AppColors.green,
+              enabled: valid,
+              onTap: () async {
+                await ref.read(sharedWriterProvider)!.confirmSettlement(s,
+                    method: method,
+                    myAccount: method == SettlementMethod.outside ? null : account);
+                await refreshSharedLedger(ref);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
             ),
           ]),
         );
@@ -634,4 +672,53 @@ class _State extends ConsumerState<FriendDetailScreen> {
                   color: outline ? AppColors.textPrimary : AppColors.textOnInk)),
         ),
       );
+}
+
+/// First-load placeholder: the same shapes the loaded screen uses, so the
+/// layout doesn't jump when the real balances arrive.
+class _DetailSkeleton extends StatelessWidget {
+  const _DetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 120),
+      children: [
+        Row(children: [
+          const ShimmerBox(width: 46, height: 46, radius: 23),
+          const SizedBox(width: 13),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
+            ShimmerBox(width: 130, height: 16),
+            SizedBox(height: 6),
+            ShimmerBox(width: 170, height: 12),
+          ]),
+        ]),
+        const SizedBox(height: 18),
+        SurfaceCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const [
+              ShimmerBox(width: 160, height: 24),
+              SizedBox(height: 8),
+              ShimmerBox(width: 110, height: 12),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(children: const [
+          Expanded(child: ShimmerBox(width: double.infinity, height: 44, radius: Radii.button)),
+          SizedBox(width: 8),
+          Expanded(child: ShimmerBox(width: double.infinity, height: 44, radius: Radii.button)),
+        ]),
+        const SizedBox(height: Insets.section),
+        const SectionHeader('Activity'),
+        SurfaceCard(
+          clip: true,
+          padding: EdgeInsets.zero,
+          child: const ShimmerRows(rows: 4),
+        ),
+      ],
+    );
+  }
 }

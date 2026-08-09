@@ -8,6 +8,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/ledger_data.dart';
 import '../../data/providers.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 
 /// Account & backup: links the device-bound anonymous identity to a permanent
@@ -30,6 +31,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   /// Non-null while a network action runs; names the action so only its own
   /// button shows a spinner.
   String? _busy;
+
+  /// Inline validation messages, cleared as soon as the field is edited.
+  String? _emailError;
+  String? _passwordError;
 
   @override
   void dispose() {
@@ -114,12 +119,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Future<void> _linkEmail() => _run('email', () async {
         final email = _email.text.trim();
         final password = _password.text;
+        _emailError = null;
+        _passwordError = null;
         if (email.isEmpty || !email.contains('@')) {
-          _snack('Enter a valid email address.', error: true);
+          _emailError = 'Enter a valid email address.';
           return;
         }
         if (password.length < 6) {
-          _snack('Password must be at least 6 characters.', error: true);
+          _passwordError = 'Password must be at least 6 characters.';
           return;
         }
         final cred =
@@ -204,7 +211,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(currentUserProvider).valueOrNull;
+    final userAsync = ref.watch(currentUserProvider);
+    final user = userAsync.valueOrNull;
     final linked = user != null && !user.isAnonymous;
 
     return Scaffold(
@@ -216,10 +224,24 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 32),
-        children: linked ? _linkedChildren(user) : _anonymousChildren(),
+        // Until the identity is known, neither the "back up" nor the "backed
+        // up" copy is true — shimmer the page shape instead of guessing.
+        children: userAsync.isLoading
+            ? _loadingChildren()
+            : (linked ? _linkedChildren(user) : _anonymousChildren()),
       ),
     );
   }
+
+  List<Widget> _loadingChildren() => const [
+        ShimmerBox(width: 200, height: 28),
+        SizedBox(height: 14),
+        ShimmerBox(width: double.infinity, height: 96, radius: 14),
+        SizedBox(height: 16),
+        ShimmerBox(width: double.infinity, height: 46, radius: 12),
+        SizedBox(height: 18),
+        ShimmerBox(width: double.infinity, height: 150, radius: Radii.card),
+      ];
 
   // ── Anonymous state ───────────────────────────────────────────────────────
 
@@ -292,10 +314,19 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
           children: [
             _field(_email, 'Email',
                 hint: 'you@example.com',
-                keyboardType: TextInputType.emailAddress),
+                keyboardType: TextInputType.emailAddress,
+                error: _emailError,
+                onChanged: (_) {
+                  if (_emailError != null) setState(() => _emailError = null);
+                }),
             const SizedBox(height: 10),
             _field(_password, 'Password',
-                hint: 'At least 6 characters', obscure: true),
+                hint: 'At least 6 characters',
+                obscure: true,
+                error: _passwordError,
+                onChanged: (_) {
+                  if (_passwordError != null) setState(() => _passwordError = null);
+                }),
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
@@ -341,16 +372,22 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Widget _field(TextEditingController controller, String label,
       {String hint = '',
       bool obscure = false,
-      TextInputType? keyboardType}) {
+      TextInputType? keyboardType,
+      String? error,
+      ValueChanged<String>? onChanged}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label.toUpperCase(), style: AppType.overline),
+        Text(label.toUpperCase(),
+            style: error == null
+                ? AppType.overline
+                : AppType.overline.copyWith(color: AppColors.terracottaText)),
         const SizedBox(height: 6),
         TextField(
           controller: controller,
           obscureText: obscure,
           keyboardType: keyboardType,
+          onChanged: onChanged,
           autocorrect: false,
           enableSuggestions: !obscure,
           style: AppType.sans(14),
@@ -368,6 +405,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             ),
           ),
         ),
+        if (error != null) ...[
+          const SizedBox(height: 4),
+          Text(error,
+              style: AppType.sans(11, height: 1.3, color: AppColors.terracottaText)),
+        ],
       ],
     );
   }

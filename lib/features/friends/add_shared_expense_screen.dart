@@ -337,19 +337,27 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
                   : 'Edit split',
               style: AppType.sans(15, weight: FontWeight.w600),
             ),
-            GestureDetector(
-              onTap: valid && !_saving ? onSave : null,
-              child: Text(
-                'Save',
-                style: AppType.sans(
-                  14,
-                  weight: FontWeight.w600,
-                  color: valid && !_saving
-                      ? AppColors.green
-                      : AppColors.textQuaternary,
+            if (_saving)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.green,
+                ),
+              )
+            else
+              GestureDetector(
+                onTap: valid ? onSave : null,
+                child: Text(
+                  'Save',
+                  style: AppType.sans(
+                    14,
+                    weight: FontWeight.w600,
+                    color: valid ? AppColors.green : AppColors.textQuaternary,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       );
@@ -676,6 +684,13 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     if (_totalMinor <= 0) {
       msg = 'Enter an amount';
       color = AppColors.textSecondary;
+    } else if (_account == null) {
+      // Named explicitly: without it Save is inert and nothing says why.
+      msg = 'Choose the account you paid from';
+      color = AppColors.amber;
+    } else if (zeroNonPayerShares(result, meUid).isNotEmpty) {
+      msg = 'Everyone in the split needs a share above ₹0';
+      color = AppColors.amber;
     } else if (_method == SplitMethod.exact && remaining != 0) {
       final r = Money(remaining.abs());
       msg = remaining > 0
@@ -837,7 +852,9 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       if (replaces != null) {
         await ref.read(transactionWriterProvider)?.delete(replaces);
       }
-      ref.invalidate(sharedLedgerProvider);
+      // Wait for the refetch so the screen we return to already shows this
+      // expense, instead of it appearing seconds later.
+      await refreshSharedLedger(ref);
       if (mounted) context.pop();
     } catch (e) {
       if (mounted) setState(() => _saving = false);

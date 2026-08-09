@@ -12,6 +12,7 @@ import '../../data/firestore/firebase_providers.dart';
 import '../../data/sample/sample_data.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
+import '../../widgets/async.dart';
 
 /// Onboarding — add your first account. Gets one real balance into the app in
 /// under a minute and sets the expectation that data is manual. Skippable at
@@ -58,8 +59,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   bool _linkingGoogle = false;
 
+  /// Flipped on the first Save press with an empty name, so the form stays
+  /// quiet until the user has actually asked to save.
+  bool _showErrors = false;
+
   int get _balanceRupees => int.tryParse(_balanceController.text.trim()) ?? 0;
-  bool get _canSave => _nameController.text.trim().isNotEmpty && !_saving;
+  String? get _nameError =>
+      _nameController.text.trim().isEmpty ? 'Give this account a name.' : null;
   bool get _isCard => _types[_selectedType].$1 == AccountType.creditCard;
 
   /// One-tap Google backup from onboarding. Links the current anonymous
@@ -168,7 +174,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   /// Optional backup prompt. When already linked, shows a confirmation row;
   /// when anonymous, offers one-tap Google and a route to the email option.
   Widget _buildBackupCard() {
-    final user = ref.watch(currentUserProvider).valueOrNull;
+    final userAsync = ref.watch(currentUserProvider);
+    // Don't offer "Continue with Google" before we know whether this identity
+    // is already linked — shimmer the card instead.
+    if (userAsync.isLoading) {
+      return const ShimmerBox(width: double.infinity, height: 48, radius: Radii.button);
+    }
+    final user = userAsync.valueOrNull;
     final linked = user != null && !user.isAnonymous;
     if (linked) {
       return Container(
@@ -295,7 +307,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     border: Border.all(color: AppColors.hairline),
                   ),
                   child: Column(children: [
-                    _fieldRow('Account name', _nameController, 'HDFC Bank', onChanged: (_) => setState(() {})),
+                    _fieldRow('Account name', _nameController, 'HDFC Bank',
+                        onChanged: (_) => setState(() {}),
+                        error: _showErrors ? _nameError : null),
                     _fieldRow('First sub-account', _subController, 'Savings'),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -366,13 +380,19 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(Insets.xl, 0, Insets.xl, 12),
+            // Stays tappable with an empty name — pressing it points at the
+            // field instead of doing nothing.
             child: GestureDetector(
-              onTap: _canSave ? _save : null,
+              onTap: _saving
+                  ? null
+                  : () => _nameError == null
+                      ? _save()
+                      : setState(() => _showErrors = true),
               child: Container(
                 height: 50,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                    color: _canSave ? AppColors.inkCard : AppColors.fillStrong,
+                    color: AppColors.inkCard,
                     borderRadius: BorderRadius.circular(Radii.field)),
                 child: _saving
                     ? const SizedBox(
@@ -381,8 +401,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFF2F1EC)))
                     : Text('Save account',
                         style: AppType.sans(14.5,
-                            weight: FontWeight.w600,
-                            color: _canSave ? AppColors.textOnInk : AppColors.textQuaternary)),
+                            weight: FontWeight.w600, color: AppColors.textOnInk)),
               ),
             ),
           ),
@@ -392,12 +411,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _fieldRow(String label, TextEditingController controller, String hint,
-          {ValueChanged<String>? onChanged, bool digits = false, int? maxLength}) =>
+          {ValueChanged<String>? onChanged,
+          bool digits = false,
+          int? maxLength,
+          String? error}) =>
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: AppType.sans(10.5, color: AppColors.textTertiary)),
+          Text(label,
+              style: AppType.sans(10.5,
+                  color: error == null ? AppColors.textTertiary : AppColors.terracottaText)),
           TextField(
             controller: controller,
             onChanged: onChanged,
@@ -416,6 +440,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               hintStyle: AppType.sans(14, weight: FontWeight.w500, color: AppColors.textQuaternary),
             ),
           ),
+          if (error != null)
+            Text(error,
+                style: AppType.sans(11, height: 1.3, color: AppColors.terracottaText)),
         ]),
       );
 }

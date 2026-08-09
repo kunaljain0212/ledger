@@ -12,6 +12,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
 
@@ -115,22 +116,22 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
           if (groups.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(Radii.card),
-                    border: Border.all(color: AppColors.hairline)),
-                child: !repo.loaded
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green))
-                    : Text(
-                        _query.isNotEmpty ? 'No accounts match your search.' : 'No accounts yet.',
-                        style: AppType.sans(12.5, color: AppColors.textTertiary)),
-              ),
+              // While the ledger is still loading, stand in with rows shaped like
+              // account cards rather than claiming there are no accounts.
+              child: !repo.loaded
+                  ? const SurfaceCard(
+                      clip: true, padding: EdgeInsets.zero, child: ShimmerRows(rows: 4))
+                  : Container(
+                      padding: const EdgeInsets.all(20),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(Radii.card),
+                          border: Border.all(color: AppColors.hairline)),
+                      child: Text(
+                          _query.isNotEmpty ? 'No accounts match your search.' : 'No accounts yet.',
+                          style: AppType.sans(12.5, color: AppColors.textTertiary)),
+                    ),
             ),
           for (final g in groups) ...[
             _Group(title: g.$1, isCard: g.$2, accounts: g.$3, repo: repo, hidden: hidden, asOf: _asOf),
@@ -226,13 +227,21 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                   GlyphBadge(glyph: a.initial, tone: a.colorTone, size: 32, fontSize: 13),
                   const SizedBox(width: 11),
                   Expanded(child: Text(a.name, style: AppType.rowTitle)),
-                  GestureDetector(
+                  BusyTextAction(
+                    label: 'Restore',
+                    color: AppColors.green,
+                    fontSize: 13,
                     onTap: () async {
-                      await ref.read(accountWriterProvider)?.archive(a.id, archived: false);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      try {
+                        await ref.read(accountWriterProvider)?.archive(a.id, archived: false);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                              content: Text("Couldn't restore — nothing changed.")));
+                        }
+                      }
                     },
-                    child: Text('Restore',
-                        style: AppType.sans(13, weight: FontWeight.w600, color: AppColors.green)),
                   ),
                 ]),
               ),

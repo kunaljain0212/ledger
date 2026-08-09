@@ -10,6 +10,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/sheets.dart';
@@ -33,12 +34,33 @@ class AccountDetailScreen extends ConsumerWidget {
       return Scaffold(
         backgroundColor: AppColors.canvas,
         body: SafeArea(
-          child: Column(children: [
-            const BackHeader(label: 'Accounts'),
-            const Spacer(),
-            Text('Account not found', style: AppType.sectionTitle),
-            const Spacer(),
-          ]),
+          // Until the ledger has loaded the account may simply not have arrived
+          // yet — shimmer rather than assert it doesn't exist.
+          child: !repo.loaded
+              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
+                  BackHeader(label: 'Accounts'),
+                  SizedBox(height: 18),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: Insets.xl),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      ShimmerBox(width: 160, height: 20),
+                      SizedBox(height: 14),
+                      ShimmerBox(width: 200, height: 38),
+                    ]),
+                  ),
+                  SizedBox(height: 26),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: Insets.xl),
+                    child: SurfaceCard(
+                        clip: true, padding: EdgeInsets.zero, child: ShimmerRows(rows: 3)),
+                  ),
+                ])
+              : Column(children: [
+                  const BackHeader(label: 'Accounts'),
+                  const Spacer(),
+                  Text('Account not found', style: AppType.sectionTitle),
+                  const Spacer(),
+                ]),
         ),
       );
     }

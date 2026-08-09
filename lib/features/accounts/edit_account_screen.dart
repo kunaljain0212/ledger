@@ -12,6 +12,7 @@ import '../../data/firestore/firebase_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
+import '../../widgets/async.dart';
 import '../../widgets/sheets.dart';
 
 /// Edit an account and manage its sub-accounts. All actions persist through
@@ -123,16 +124,24 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
     final result = await _subDialog(title: 'Add sub-account');
     if (result == null) return;
     final writer = ref.read(accountWriterProvider);
-    await writer?.addSubAccount(widget.accountId,
-        name: result.$1, openingBalanceMinor: Money.fromMajor(result.$2).minorUnits);
+    try {
+      await writer?.addSubAccount(widget.accountId,
+          name: result.$1, openingBalanceMinor: Money.fromMajor(result.$2).minorUnits);
+    } catch (_) {
+      if (mounted) _snack("Couldn't add the sub-account — nothing changed.");
+    }
   }
 
   Future<void> _renameSub(SubAccount sub) async {
     final name = await _textDialog(title: 'Rename sub-account', initial: sub.name, hint: 'Name');
     if (name == null || name.trim().isEmpty) return;
-    await ref
-        .read(accountWriterProvider)
-        ?.updateSubAccount(widget.accountId, sub.id, {'name': name.trim()});
+    try {
+      await ref
+          .read(accountWriterProvider)
+          ?.updateSubAccount(widget.accountId, sub.id, {'name': name.trim()});
+    } catch (_) {
+      if (mounted) _snack("Couldn't rename — nothing changed.");
+    }
   }
 
   Future<void> _archiveSub(SubAccount sub) async {
@@ -141,8 +150,11 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
         body: 'It will be hidden from active lists. History is kept.',
         confirmLabel: 'Archive',
         destructive: false);
-    if (ok) {
+    if (!ok) return;
+    try {
       await ref.read(accountWriterProvider)?.archiveSubAccount(widget.accountId, sub.id);
+    } catch (_) {
+      if (mounted) _snack("Couldn't archive — nothing changed.");
     }
   }
 
@@ -154,8 +166,12 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
         confirmLabel: 'Archive',
         destructive: false);
     if (!ok || !mounted) return;
-    await ref.read(accountWriterProvider)?.archive(widget.accountId);
-    if (mounted) _close();
+    try {
+      await ref.read(accountWriterProvider)?.archive(widget.accountId);
+      if (mounted) _close();
+    } catch (_) {
+      if (mounted) _snack("Couldn't archive — nothing changed.");
+    }
   }
 
   Future<void> _deleteAccount(Account a) async {
@@ -165,8 +181,12 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
             'Existing transactions keep their labels. This cannot be undone.',
         confirmLabel: 'Delete');
     if (!ok || !mounted) return;
-    await ref.read(accountWriterProvider)?.delete(widget.accountId);
-    if (mounted) _close();
+    try {
+      await ref.read(accountWriterProvider)?.delete(widget.accountId);
+      if (mounted) _close();
+    } catch (_) {
+      if (mounted) _snack("Couldn't delete — nothing changed.");
+    }
   }
 
   void _close() {
@@ -190,8 +210,19 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
     if (account == null) {
       return Scaffold(
         backgroundColor: AppColors.canvas,
-        body: const SafeArea(
-            child: Column(children: [BackHeader(label: 'Accounts')])),
+        // The account may just not have loaded yet — shimmer the form rows
+        // instead of showing an empty screen.
+        body: SafeArea(
+          child: Column(children: [
+            const BackHeader(label: 'Accounts'),
+            const SizedBox(height: 12),
+            if (!repo.loaded)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: _card(const [ShimmerRows(rows: 4)]),
+              ),
+          ]),
+        ),
       );
     }
     _hydrate(account);
@@ -406,8 +437,21 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
         ]),
       );
 
-  Widget _dangerButton(String label, Color fg, VoidCallback onTap) => GestureDetector(
-        onTap: onTap,
+  /// Label of the destructive action currently running, so the tapped button
+  /// shows a spinner and neither of them can be fired twice.
+  String? _dangerBusy;
+
+  Widget _dangerButton(String label, Color fg, Future<void> Function() onTap) => GestureDetector(
+        onTap: _dangerBusy != null
+            ? null
+            : () async {
+                setState(() => _dangerBusy = label);
+                try {
+                  await onTap();
+                } finally {
+                  if (mounted) setState(() => _dangerBusy = null);
+                }
+              },
         child: Container(
           height: 46,
           alignment: Alignment.center,
@@ -416,7 +460,12 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
             borderRadius: BorderRadius.circular(Radii.button),
             border: Border.all(color: AppColors.hairlineStrong),
           ),
-          child: Text(label, style: AppType.sans(13.5, weight: FontWeight.w600, color: fg)),
+          child: _dangerBusy == label
+              ? SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: fg))
+              : Text(label, style: AppType.sans(13.5, weight: FontWeight.w600, color: fg)),
         ),
       );
 

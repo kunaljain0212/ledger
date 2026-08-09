@@ -429,7 +429,8 @@ export const parseVoiceTransaction = onCall(
             "Merchant follows purpose: 'groceries from Amazon' -> Groceries; 'headphones from Amazon' -> Shopping. Prefer a more specific custom tag when it clearly fits. If nothing fits, tagId=null — don't force one.\n\n" +
             "KIND: expense by default; income (salary/received), transfer (move between own accounts), refund. A card payment is an expense, not a transfer. TRANSFER: subAccountId=source (from), toSubAccountId=destination (to); both must be real, distinct accounts.\n\n" +
             "AMOUNT: amountMinor = positive paise (₹120 -> 12000). For a split it's the TOTAL amount, not the user's share. Never negative, never invented.\n\n" +
-            "SPLIT: isSplit=true ONLY when sharing/splitting is explicit ('split with', 'share with', 'between me and X'). Then connectionId=matching friend (null if ambiguous). splitMethod: equal by default; exact when per-person amounts are stated (set payerShareMinor + friendShareMinor in paise, summing to amountMinor); ratio when proportions are stated (set splitRatio [payerParts, friendParts], e.g. '2:1'/'twice as much'->[2,1]). 'dinner with Ketan' or 'gift for Ketan' are NOT splits.\n\n" +
+            "SPLIT: isSplit=true when the cost is shared with, or owed by, a friend: 'split with X', 'share with X', 'between me and X', 'X owes me', 'owed by X', 'I paid for X', 'on X's behalf'. connectionId=matching friend (null if ambiguous). 'dinner with Ketan' or 'gift for Ketan' are NOT splits.\n" +
+            "SPLIT SHARES: exact whenever amounts OR percentages per person are stated — convert to paise so payerShareMinor + friendShareMinor = amountMinor exactly; either may be 0. 'I paid 1083, Kunal owes 100%/the whole thing' -> exact, payerShareMinor=0, friendShareMinor=108300. '70% mine' -> exact from the total. 'Kunal owes 400 of the 1000' -> exact 60000/40000. ratio ONLY for bare proportions ('2:1', 'twice as much' -> [2,1]). equal otherwise. payerShare is always the SPEAKER's own share.\n\n" +
             "TITLE: short, what it was for ('Auto ride', 'Dinner', 'ChatGPT'). No account or friend names.\n" +
             "CONFIDENCE 0..1: high when details + id matches are clear (don't lower it for informal wording like 'Axis CC'); lower when something is genuinely ambiguous or missing.\n\n" +
             `Accounts: ${JSON.stringify(accounts)}\n` +
@@ -497,6 +498,30 @@ export const parseVoiceTransaction = onCall(
     if (parsed.splitMethod !== "exact") {
       parsed.payerShareMinor = null;
       parsed.friendShareMinor = null;
+    } else {
+      // Repair an exact split the model only half-filled: one side plus the
+      // total determines the other. If neither side is usable, or the pair
+      // doesn't add up to the total, fall back to review rather than inventing
+      // numbers on someone else's ledger.
+      const total = Number(parsed.amountMinor);
+      const mine = parsed.payerShareMinor;
+      const theirs = parsed.friendShareMinor;
+      const ok = (v: any) => Number.isInteger(v) && v >= 0 && v <= total;
+      if (ok(mine) && !ok(theirs)) {
+        parsed.friendShareMinor = total - mine;
+      } else if (ok(theirs) && !ok(mine)) {
+        parsed.payerShareMinor = total - theirs;
+      }
+      if (
+        !ok(parsed.payerShareMinor) ||
+        !ok(parsed.friendShareMinor) ||
+        parsed.payerShareMinor + parsed.friendShareMinor !== total
+      ) {
+        parsed.payerShareMinor = null;
+        parsed.friendShareMinor = null;
+        parsed.splitMethod = "equal";
+        parsed.confidence = Math.min(Number(parsed.confidence ?? 0), 0.5);
+      }
     }
     if (parsed.splitMethod !== "ratio" || !Array.isArray(parsed.splitRatio)) {
       parsed.splitRatio = null;

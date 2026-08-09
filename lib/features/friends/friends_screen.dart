@@ -11,6 +11,7 @@ import '../../data/firestore/shared_providers.dart';
 import '../../data/firestore/shared_writer.dart';
 import '../../domain/shared/balance_math.dart';
 import '../../domain/shared/shared_models.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import 'friends_ui.dart';
 
@@ -47,31 +48,38 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
   Widget _body(BuildContext context) {
     final async = ref.watch(sharedLedgerProvider);
     final me = ref.watch(sharedUserProvider)!;
-    return RefreshIndicator(
-      color: AppColors.green,
-      onRefresh: () async => ref.invalidate(sharedLedgerProvider),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(Insets.xl, 12, Insets.xl, 120),
-        children: [
-          const BackHeaderInline(),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Friends', style: AppType.screenTitle),
-              _addFriendButton(context),
-            ],
-          ),
-          const SizedBox(height: Insets.lg),
-          async.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.only(top: 40),
-              child: Center(child: CircularProgressIndicator(color: AppColors.green)),
+    return Column(
+      children: [
+        // Visible whenever the list is being refetched — including the silent
+        // refresh on entry, so balances never change without explanation.
+        RefreshBar(active: async.isLoading),
+        Expanded(
+          child: RefreshIndicator(
+            color: AppColors.green,
+            onRefresh: () => refreshSharedLedger(ref),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(Insets.xl, 12, Insets.xl, 120),
+              children: [
+                const BackHeaderInline(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Friends', style: AppType.screenTitle),
+                    _addFriendButton(context),
+                  ],
+                ),
+                const SizedBox(height: Insets.lg),
+                async.when(
+                  loading: () => const _FriendsSkeleton(),
+                  error: (e, _) => _errorCard('$e'),
+                  data: (ledger) => _loaded(context, ledger, me),
+                ),
+              ],
             ),
-            error: (e, _) => _errorCard('$e'),
-            data: (ledger) => _loaded(context, ledger, me),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -234,15 +242,29 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
                         ],
                       ),
                     ),
-                    _pill('Accept', AppColors.green, () async {
-                      await ref.read(sharedWriterProvider)!.acceptInvitation(inv);
-                      ref.invalidate(sharedLedgerProvider);
-                    }),
+                    BusyButton(
+                      label: 'Accept',
+                      color: AppColors.green,
+                      expand: false,
+                      height: 32,
+                      fontSize: 12.5,
+                      onTap: () async {
+                        await ref.read(sharedWriterProvider)!.acceptInvitation(inv);
+                        await refreshSharedLedger(ref);
+                      },
+                    ),
                     const SizedBox(width: 6),
-                    _pill('Decline', AppColors.textSecondary, () async {
-                      await ref.read(sharedWriterProvider)!.declineInvitation(inv.id);
-                      ref.invalidate(sharedLedgerProvider);
-                    }, outline: true),
+                    BusyButton(
+                      label: 'Decline',
+                      outline: true,
+                      expand: false,
+                      height: 32,
+                      fontSize: 12.5,
+                      onTap: () async {
+                        await ref.read(sharedWriterProvider)!.declineInvitation(inv.id);
+                        await refreshSharedLedger(ref);
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -276,15 +298,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
                     StatusChip('Invited',
                         bg: AppColors.fill, fg: AppColors.textSecondary),
                     const SizedBox(width: 10),
-                    GestureDetector(
+                    BusyTextAction(
+                      label: 'Revoke',
+                      color: AppColors.terracotta,
                       onTap: () async {
                         await ref.read(sharedWriterProvider)!
                             .revokeInvitation(pending[i].id);
-                        ref.invalidate(sharedLedgerProvider);
+                        await refreshSharedLedger(ref);
                       },
-                      child: Text('Revoke',
-                          style: AppType.sans(12,
-                              weight: FontWeight.w500, color: AppColors.terracotta)),
                     ),
                   ]),
                 ),
@@ -356,28 +377,21 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.green,
-                      padding: const EdgeInsets.symmetric(vertical: 14)),
-                  onPressed: () async {
-                    try {
-                      await ref.read(sharedWriterProvider)!
-                          .sendInvitation(ctrl.text);
-                      if (ctx.mounted) Navigator.pop(ctx);
-                      ref.invalidate(sharedLedgerProvider);
-                    } catch (e) {
-                      setSheet(() => error = e is ArgumentError
-                          ? e.message.toString()
-                          : 'Could not send invitation');
-                    }
-                  },
-                  child: Text('Send invitation',
-                      style: AppType.sans(14,
-                          weight: FontWeight.w600, color: AppColors.textOnInk)),
-                ),
+              BusyButton(
+                label: 'Send invitation',
+                color: AppColors.green,
+                onTap: () async {
+                  try {
+                    await ref.read(sharedWriterProvider)!
+                        .sendInvitation(ctrl.text);
+                    await refreshSharedLedger(ref);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  } catch (e) {
+                    setSheet(() => error = e is ArgumentError
+                        ? e.message.toString()
+                        : 'Could not send invitation');
+                  }
+                },
               ),
             ],
           ),
@@ -385,24 +399,6 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
       ),
     );
   }
-
-  Widget _pill(String label, Color color, VoidCallback onTap,
-          {bool outline = false}) =>
-      GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: outline ? Colors.transparent : color,
-            borderRadius: BorderRadius.circular(9),
-            border: outline ? Border.all(color: AppColors.hairlineStrong) : null,
-          ),
-          child: Text(label,
-              style: AppType.sans(12.5,
-                  weight: FontWeight.w600,
-                  color: outline ? color : AppColors.textOnInk)),
-        ),
-      );
 
   Widget _empty() => Padding(
         padding: const EdgeInsets.only(top: 24),
@@ -422,6 +418,58 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
         child: Text('Couldn\'t load: $msg',
             style: AppType.sans(12.5, color: AppColors.terracottaText)),
       );
+}
+
+/// First-load placeholder mirroring the loaded layout (totals hero + people).
+class _FriendsSkeleton extends StatelessWidget {
+  const _FriendsSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: AppColors.inkCard,
+            borderRadius: BorderRadius.circular(Radii.heroCard),
+          ),
+          child: Row(
+            children: const [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ShimmerBox(width: 80, height: 10, onInk: true),
+                    SizedBox(height: 8),
+                    ShimmerBox(width: 110, height: 20, onInk: true),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ShimmerBox(width: 70, height: 10, onInk: true),
+                    SizedBox(height: 8),
+                    ShimmerBox(width: 100, height: 20, onInk: true),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: Insets.section),
+        const SectionHeader('People'),
+        SurfaceCard(
+          clip: true,
+          padding: EdgeInsets.zero,
+          child: const ShimmerRows(rows: 3),
+        ),
+      ],
+    );
+  }
 }
 
 /// A slim inline back-to-More affordance (Friends is pushed from More).

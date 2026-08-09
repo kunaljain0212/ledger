@@ -125,11 +125,15 @@ void main() {
 
   group('isAutoCreatable', () {
     LedgerTransaction expense(
-            {String sub = 's_sav', int amount = 12000, String kind = 'expense'}) =>
+            {String sub = 's_sav',
+            int amount = 12000,
+            String kind = 'expense',
+            String? tag = 't_transport'}) =>
         buildVoiceTransaction({
           'kind': kind,
           'amountMinor': amount,
           'subAccountId': sub,
+          if (tag != null) 'tagId': tag,
           'title': 'x',
           'confidence': 0.9,
         }, _repo());
@@ -152,6 +156,11 @@ void main() {
 
     test('income with a resolved destination → auto-creates', () {
       expect(isAutoCreatable(expense(kind: 'income'), 0.9), isTrue);
+    });
+
+    test('uncategorized parse → review even when confident', () {
+      expect(isAutoCreatable(expense(tag: null), 0.99), isFalse);
+      expect(isAutoCreatable(expense(kind: 'income', tag: null), 0.99), isFalse);
     });
 
     test('transfer with only one account → review', () {

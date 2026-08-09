@@ -16,6 +16,7 @@ import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/tag.dart';
 import '../../domain/shared/shared_models.dart';
+import '../../widgets/async.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
@@ -82,6 +83,16 @@ class TransactionDetailScreen extends ConsumerWidget {
         sharedExpense.creatorId == me?.uid &&
         sharedExpense.isActive;
     final canEdit = !locked || canEditShared;
+    // Who the split is with, for the cancel confirmation copy.
+    var splitWith = 'your friend';
+    if (sharedExpense != null && me != null) {
+      for (final c in sharedLedger?.connections ?? const []) {
+        if (c.id == sharedExpense.connectionId) {
+          splitWith = c.displayName(c.otherUid(me.uid));
+          break;
+        }
+      }
+    }
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -284,6 +295,55 @@ class TransactionDetailScreen extends ConsumerWidget {
                             ),
                           ),
                         ),
+                        // A split expense can't be deleted like a plain
+                        // transaction (it has a shared document behind it), but
+                        // the payer can cancel it right here — no detour through
+                        // Friends just to undo a mistaken split.
+                        if (canEditShared) ...[
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: BusyButton(
+                              label: 'Cancel split',
+                              height: 38,
+                              fontSize: 12.5,
+                              color: AppColors.terracottaTintBg,
+                              foreground: AppColors.terracotta,
+                              onTap: () async {
+                                final ok = await showLedgerConfirm(
+                                  context,
+                                  title: 'Cancel this split?',
+                                  body:
+                                      'This reverses the $acctLabel payment, removes it from your spending, '
+                                      'and updates your balance with $splitWith. '
+                                      'Both of you keep it in history, struck through.',
+                                  confirmLabel: 'Cancel split',
+                                );
+                                if (!ok) return;
+                                final writer = ref.read(sharedWriterProvider);
+                                if (writer == null) return;
+                                try {
+                                  await writer.cancelSharedExpense(
+                                    sharedExpense!,
+                                  );
+                                  await refreshSharedLedger(ref);
+                                  if (context.mounted) {
+                                    Navigator.of(context).maybePop();
+                                  }
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          "Couldn't cancel — nothing changed.",
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                            ),
+                          ),
+                        ],
                         if (!locked) ...[
                           const SizedBox(width: 9),
                           Expanded(

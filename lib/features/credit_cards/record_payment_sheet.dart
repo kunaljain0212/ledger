@@ -166,8 +166,9 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
       await txnWriter.create(txn);
       await stmtWriter.applyPayment(_unpaid(repo), _amountMinor);
       if (mounted) {
-        Navigator.of(context).pop();
+        // Snack first: after the pop this sheet's context is gone.
         _snack('Payment recorded · ${MoneyFormatter.magnitude(txn.amount)}');
+        Navigator.of(context).pop();
       }
     } catch (_) {
       if (mounted) {

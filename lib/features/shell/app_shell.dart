@@ -88,7 +88,10 @@ class _AppShellState extends State<AppShell> {
         // account creation; everywhere else it adds a transaction.
         onAdd: () => context.push(_index == 1 ? '/onboarding' : '/add'),
         // Hold the mic to record over the current page; release to parse.
+        // A panel that is already up may be mid-parse, so ignore re-presses
+        // rather than re-arming a capture that has already finished.
         onVoiceStart: () => setState(() {
+          if (_pttActive) return;
           _pttActive = true;
           _pttReleased = false;
         }),

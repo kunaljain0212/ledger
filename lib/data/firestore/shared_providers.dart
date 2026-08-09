@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/shared/shared_models.dart';
@@ -70,6 +73,15 @@ class SharedLedger {
       [for (final s in settlements) if (s.connectionId == connectionId) s];
 }
 
+/// Refetches the shared ledger and completes only once the fresh snapshot has
+/// landed. UI actions await this before closing a sheet, so the screen behind
+/// it is already up to date when it reappears (no late-arriving strike-through
+/// or silently changing balance).
+Future<void> refreshSharedLedger(WidgetRef ref) {
+  ref.invalidate(sharedLedgerProvider);
+  return ref.read(sharedLedgerProvider.future);
+}
+
 /// Fetches the shared ledger for the signed-in user. `autoDispose` so it is
 /// re-fetched fresh whenever a Friends screen mounts and invalidates it.
 final sharedLedgerProvider =
@@ -109,10 +121,20 @@ final sharedLedgerProvider =
 
   // Reconcile this device's own ledger to the shared log: write my settlement
   // account entries for anything confirmed since the last pull. Idempotent.
+  // Both passes run concurrently, and are deliberately NOT awaited: they only
+  // touch this user's *personal* ledger (which streams into the UI on its own),
+  // never the shared documents this provider returns. Awaiting them made every
+  // Friends refresh wait on a write round-trip per expense before a single
+  // balance could be painted.
   final writer = ref.read(sharedWriterProvider);
   if (writer != null) {
-    await writer.reconcileMyLedger(ledger.settlements);
-    await writer.reconcileMyShares(ledger.expenses);
+    unawaited(Future.wait([
+      writer.reconcileMyLedger(ledger.settlements),
+      writer.reconcileMyShares(ledger.expenses),
+    ]).catchError((Object e) {
+      if (kDebugMode) debugPrint('[Ledger] shared reconcile error: $e');
+      return <void>[];
+    }));
   }
   return ledger;
 });

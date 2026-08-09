@@ -15,6 +15,7 @@ import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/recurring_rule.dart';
 import '../../domain/recurrence.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
@@ -74,9 +75,14 @@ class RecurringScreen extends ConsumerWidget {
                   ),
                 ]),
                 const SizedBox(height: 5),
-                Text(
-                    '${MoneyFormatter.magnitude(Money(monthTotal))} scheduled across ${active.length} active schedule${active.length == 1 ? '' : 's'}.',
-                    style: AppType.sans(12, height: 1.5, color: AppColors.textTertiary)),
+                // Until the ledger has loaded these totals would read as a real
+                // "₹0 across 0 schedules" — shimmer instead.
+                if (!repo.loaded)
+                  const ShimmerBox(width: 230, height: 12)
+                else
+                  Text(
+                      '${MoneyFormatter.magnitude(Money(monthTotal))} scheduled across ${active.length} active schedule${active.length == 1 ? '' : 's'}.',
+                      style: AppType.sans(12, height: 1.5, color: AppColors.textTertiary)),
               ]),
             ),
             if (catchupProblems.isNotEmpty) ...[
@@ -109,7 +115,12 @@ class RecurringScreen extends ConsumerWidget {
               ),
             ],
             const SizedBox(height: 20),
-            if (active.isEmpty && paused.isEmpty)
+            if (!repo.loaded)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: ShimmerRows(rows: 4),
+              )
+            else if (active.isEmpty && paused.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: Insets.xl),
                 child: _Empty(),
@@ -173,24 +184,37 @@ class _RuleCard extends StatelessWidget {
       _notSignedIn(context);
       return;
     }
-    switch (action) {
-      case 'Pause':
-        await writer?.setState(rule.id, RecurringState.paused);
-      case 'Skip next':
-        await writer?.skipNext(rule);
-      case 'Edit':
-        context.push('/recurring/edit', extra: rule);
-      case 'Pick new source':
-        await _pickNewSource(context, writer);
-      case 'End schedule':
-        final ok = await showLedgerConfirm(context,
-            title: 'End this schedule?',
-            body: 'No more entries will be generated. Past entries are kept.',
-            confirmLabel: 'End');
-        if (ok) await writer?.setState(rule.id, RecurringState.ended);
-      default:
-        break;
+    try {
+      switch (action) {
+        case 'Pause':
+          await writer?.setState(rule.id, RecurringState.paused);
+        case 'Skip next':
+          await writer?.skipNext(rule);
+        case 'Edit':
+          context.push('/recurring/edit', extra: rule);
+        case 'Pick new source':
+          await _pickNewSource(context, writer);
+        case 'End schedule':
+          final ok = await showLedgerConfirm(context,
+              title: 'End this schedule?',
+              body: 'No more entries will be generated. Past entries are kept.',
+              confirmLabel: 'End');
+          if (ok) await writer?.setState(rule.id, RecurringState.ended);
+        default:
+          break;
+      }
+    } catch (_) {
+      if (context.mounted) _failed(context, action);
     }
+  }
+
+  static void _failed(BuildContext context, String action) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text("Couldn't ${action.toLowerCase()} — nothing was changed.",
+          style: AppType.sans(13, color: AppColors.textOnInk)),
+      backgroundColor: AppColors.inkCard,
+      behavior: SnackBarBehavior.floating,
+    ));
   }
 
   static void _notSignedIn(BuildContext context) {
@@ -277,15 +301,14 @@ class _RuleCard extends StatelessWidget {
           runSpacing: 7,
           children: [
             for (final a in actions)
-              GestureDetector(
+              BusyButton(
+                label: a,
+                color: AppColors.fill,
+                foreground: AppColors.neutralFg,
+                expand: false,
+                height: 30,
+                fontSize: 11.5,
                 onTap: () => _act(context, a),
-                child: Container(
-                  height: 30,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: AppColors.fill, borderRadius: BorderRadius.circular(9)),
-                  child: Text(a, style: AppType.sans(11.5, weight: FontWeight.w500, color: AppColors.neutralFg)),
-                ),
               ),
           ],
         ),
@@ -342,17 +365,21 @@ class _PausedRow extends StatelessWidget {
               Text(rule.note ?? 'Paused', style: AppType.sans(11, color: AppColors.textTertiary)),
             ]),
           ),
-          GestureDetector(
-            onTap: () {
+          BusyTextAction(
+            label: 'Resume',
+            color: AppColors.green,
+            onTap: () async {
               final writer = ref.read(recurringWriterProvider);
               if (writer == null) {
                 _RuleCard._notSignedIn(context);
                 return;
               }
-              writer.setState(rule.id, RecurringState.enabled);
+              try {
+                await writer.setState(rule.id, RecurringState.enabled);
+              } catch (_) {
+                if (context.mounted) _RuleCard._failed(context, 'Resume');
+              }
             },
-            child: Text('Resume',
-                style: AppType.sans(12, weight: FontWeight.w600, color: AppColors.green)),
           ),
         ]),
       ),
@@ -413,8 +440,12 @@ class _ReviewCard extends StatelessWidget {
       _snack(context, "Not signed in — can't skip yet.");
       return;
     }
-    await _advance();
-    if (context.mounted) _snack(context, 'Skipped ${rule.title}');
+    try {
+      await _advance();
+      if (context.mounted) _snack(context, 'Skipped ${rule.title}');
+    } catch (_) {
+      if (context.mounted) _snack(context, "Couldn't skip — try again.");
+    }
   }
 
   void _snack(BuildContext context, String msg) {
@@ -464,31 +495,23 @@ class _ReviewCard extends StatelessWidget {
         const SizedBox(height: 11),
         Row(children: [
           Expanded(
-            child: GestureDetector(
+            child: BusyButton(
+              label: 'Approve & add',
+              color: AppColors.green,
+              foreground: const Color(0xFFEAF3EC),
+              height: 34,
+              fontSize: 12.5,
               onTap: () => _approve(context),
-              child: Container(
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: AppColors.green, borderRadius: BorderRadius.circular(9)),
-                child: Text('Approve & add',
-                    style: AppType.sans(12.5, weight: FontWeight.w600, color: const Color(0xFFEAF3EC))),
-              ),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: GestureDetector(
+            child: BusyButton(
+              label: 'Skip this one',
+              outline: true,
+              height: 34,
+              fontSize: 12.5,
               onTap: () => _dismiss(context),
-              child: Container(
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: AppColors.hairlineStrong)),
-                child: Text('Skip this one',
-                    style: AppType.sans(12.5, weight: FontWeight.w600, color: AppColors.neutralFg)),
-              ),
             ),
           ),
         ]),

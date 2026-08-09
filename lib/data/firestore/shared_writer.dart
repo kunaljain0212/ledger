@@ -416,8 +416,13 @@ class SharedWriter {
   /// the entry exists only while my share is confirmed and the expense is
   /// active, and is removed when I dispute, or the creator cancels/edits it
   /// away. Safe to run on every pull.
-  Future<void> reconcileMyShares(Iterable<SharedExpense> expenses) async {
-    for (final e in expenses) {
+  /// Each expense is reconciled concurrently: the per-expense read/write pair
+  /// touches only that expense's own entry, and running them in series made a
+  /// Friends refresh cost one network round-trip per shared expense.
+  Future<void> reconcileMyShares(Iterable<SharedExpense> expenses) =>
+      Future.wait([for (final e in expenses) _reconcileMyShare(e)]);
+
+  Future<void> _reconcileMyShare(SharedExpense e) async {
       final doc = refs.transactions.doc('t_se_share_${e.id}_${me.uid}');
       final snap = await doc.get();
       final share = e.shareFor(me.uid);
@@ -466,6 +471,5 @@ class SharedWriter {
           });
         }
       }
-    }
   }
 }

@@ -7,6 +7,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models/tag.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 
@@ -22,15 +23,22 @@ class TagsScreen extends ConsumerStatefulWidget {
 
 class _TagsScreenState extends ConsumerState<TagsScreen> {
   bool _reordering = false;
+  bool _creating = false;
 
-  void _notSignedIn() {
+  /// Id of the tag whose write is in flight, so its row shows a spinner and
+  /// refuses a second tap.
+  String? _busyTagId;
+
+  void _snack(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text("Not signed in — changes can't be saved.",
-          style: AppType.sans(13, color: AppColors.textOnInk)),
+      content: Text(message, style: AppType.sans(13, color: AppColors.textOnInk)),
       backgroundColor: AppColors.inkCard,
       behavior: SnackBarBehavior.floating,
     ));
   }
+
+  void _notSignedIn() => _snack("Not signed in — changes can't be saved.");
 
   Future<void> _create(BuildContext context, WidgetRef ref) async {
     final controller = TextEditingController();
@@ -60,12 +68,19 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
       return;
     }
     final tags = ref.read(ledgerRepositoryProvider).tags;
-    await writer.create(Tag(
-      id: '',
-      name: name,
-      icon: name[0].toUpperCase(),
-      sortOrder: tags.length,
-    ));
+    setState(() => _creating = true);
+    try {
+      await writer.create(Tag(
+        id: '',
+        name: name,
+        icon: name[0].toUpperCase(),
+        sortOrder: tags.length,
+      ));
+    } catch (_) {
+      _snack("Couldn't create the tag — nothing was saved.");
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
   }
 
   Future<void> _manage(BuildContext context, WidgetRef ref, Tag tag, int usage) async {
@@ -105,9 +120,19 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
       _notSignedIn();
       return;
     }
-    if (action == 'archive') await writer?.archive(tag.id);
-    if (action == 'delete') await writer?.delete(tag.id);
-    if (action == 'rename' && context.mounted) await _rename(context, ref, tag);
+    if (action == 'rename') {
+      if (context.mounted) await _rename(context, ref, tag);
+      return;
+    }
+    setState(() => _busyTagId = tag.id);
+    try {
+      if (action == 'archive') await writer?.archive(tag.id);
+      if (action == 'delete') await writer?.delete(tag.id);
+    } catch (_) {
+      _snack("Couldn't $action the tag — nothing was changed.");
+    } finally {
+      if (mounted) setState(() => _busyTagId = null);
+    }
   }
 
   Future<void> _rename(BuildContext context, WidgetRef ref, Tag tag) async {
@@ -137,7 +162,14 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
       _notSignedIn();
       return;
     }
-    await writer.rename(tag, name);
+    setState(() => _busyTagId = tag.id);
+    try {
+      await writer.rename(tag, name);
+    } catch (_) {
+      _snack("Couldn't rename the tag — nothing was changed.");
+    } finally {
+      if (mounted) setState(() => _busyTagId = null);
+    }
   }
 
   Future<void> _onReorder(List<Tag> tags, int oldIndex, int newIndex) async {
@@ -150,7 +182,11 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
     if (newIndex > oldIndex) newIndex -= 1;
     final moved = reordered.removeAt(oldIndex);
     reordered.insert(newIndex, moved);
-    await writer.reorder(reordered);
+    try {
+      await writer.reorder(reordered);
+    } catch (_) {
+      _snack("Couldn't save the new order.");
+    }
   }
 
   @override
@@ -223,25 +259,36 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Tags', style: AppType.screenTitle),
                 const SizedBox(height: 5),
-                Text(
-                    '${tags.length} tag${tags.length == 1 ? '' : 's'} · every tag carries an icon and label, so colour is never the only cue.',
-                    style: AppType.sans(12, height: 1.5, color: AppColors.textTertiary)),
+                // "0 tags" would be a lie while the ledger is still loading.
+                if (!repo.loaded)
+                  const ShimmerBox(width: 240, height: 12)
+                else
+                  Text(
+                      '${tags.length} tag${tags.length == 1 ? '' : 's'} · every tag carries an icon and label, so colour is never the only cue.',
+                      style: AppType.sans(12, height: 1.5, color: AppColors.textTertiary)),
               ]),
             ),
             const SizedBox(height: 16),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
               child: Column(children: [
-                for (final tag in tags) ...[
-                  _TagRow(
-                    tag: tag,
-                    usage: repo.tagUsageCount(tag.id),
-                    onTap: () => _manage(context, ref, tag, repo.tagUsageCount(tag.id)),
-                  ),
+                if (!repo.loaded) ...[
+                  const ShimmerRows(rows: 5),
                   const SizedBox(height: 8),
-                ],
+                ] else
+                  for (final tag in tags) ...[
+                    _TagRow(
+                      tag: tag,
+                      usage: repo.tagUsageCount(tag.id),
+                      busy: _busyTagId == tag.id,
+                      onTap: _busyTagId != null
+                          ? null
+                          : () => _manage(context, ref, tag, repo.tagUsageCount(tag.id)),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                 GestureDetector(
-                  onTap: () => _create(context, ref),
+                  onTap: _creating ? null : () => _create(context, ref),
                   child: Container(
                     padding: const EdgeInsets.all(13),
                     alignment: Alignment.center,
@@ -249,8 +296,12 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
                       borderRadius: BorderRadius.circular(Radii.field),
                       border: Border.all(color: AppColors.hairlineStrong),
                     ),
-                    child: Text('+ Create tag',
-                        style: AppType.sans(12.5, weight: FontWeight.w500, color: AppColors.green)),
+                    child: _creating
+                        ? const SizedBox(
+                            width: 16, height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green))
+                        : Text('+ Create tag',
+                            style: AppType.sans(12.5, weight: FontWeight.w500, color: AppColors.green)),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -276,10 +327,11 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
 }
 
 class _TagRow extends StatelessWidget {
-  const _TagRow({required this.tag, required this.usage, required this.onTap});
+  const _TagRow({required this.tag, required this.usage, required this.onTap, this.busy = false});
   final Tag tag;
   final int usage;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +351,12 @@ class _TagRow extends StatelessWidget {
                   style: AppType.rowMeta),
             ]),
           ),
-          const Text('›', style: TextStyle(fontSize: 16, color: Color(0xFFC6C9BE))),
+          if (busy)
+            const SizedBox(
+                width: 14, height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green))
+          else
+            const Text('›', style: TextStyle(fontSize: 16, color: Color(0xFFC6C9BE))),
         ]),
       ),
     );

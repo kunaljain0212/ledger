@@ -172,11 +172,16 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(Insets.xl, 8, Insets.xl, 0),
             child: Row(children: [
+              // Dimmed and inert while parsing/saving, so the screen can't be
+              // dismissed out from under an in-flight write.
               GestureDetector(
-                onTap: () => context.pop(),
+                onTap: _phase == _Phase.thinking ? null : () => context.pop(),
                 child: Text('Cancel',
                     style: AppType.sans(14,
-                        weight: FontWeight.w500, color: AppColors.textSecondary)),
+                        weight: FontWeight.w500,
+                        color: _phase == _Phase.thinking
+                            ? AppColors.textQuaternary
+                            : AppColors.textSecondary)),
               ),
               const Spacer(),
             ]),
@@ -279,10 +284,15 @@ bool isAutoCreatable(LedgerTransaction txn, double confidence) {
   if (txn.amountMinor <= 0) return false;
   switch (txn.kind) {
     case TransactionKind.expense:
-      return txn.source != null;
+      // No category means the model either guessed nothing or named a tag we
+      // don't have. Confidence about the *amount* says nothing about that, and
+      // an uncategorized row silently distorts spend analytics — so send it to
+      // review, where picking a tag is one tap. Transfers carry no tag by
+      // design and are exempt.
+      return txn.source != null && txn.tagId != null;
     case TransactionKind.income:
     case TransactionKind.refund:
-      return txn.destination != null;
+      return txn.destination != null && txn.tagId != null;
     case TransactionKind.transfer:
       // A transfer needs both ends resolved and distinct.
       return txn.source != null &&
@@ -423,9 +433,11 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
     // Auto-create only a confident, EQUAL, account-resolved split — exact/ratio
     // or anything unresolved still goes to review, since a wrong number on a
     // friend's ledger is worse than one extra tap.
+    // Same rule as a plain entry: an uncategorized parse never auto-saves.
     if (method == SplitMethod.equal &&
         confidence >= 0.8 &&
         payFrom != null &&
+        txn.tagId != null &&
         total > 0) {
       final me = ref.read(sharedUserProvider);
       final conn = me == null

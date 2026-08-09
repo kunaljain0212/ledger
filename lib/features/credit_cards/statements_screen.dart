@@ -9,6 +9,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/card_statement.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 
@@ -49,12 +50,16 @@ class StatementsScreen extends ConsumerWidget {
             if (statements.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
-                child: SurfaceCard(
-                  padding: const EdgeInsets.all(18),
-                  child: Center(
-                      child: Text('No statements generated yet.',
-                          style: AppType.sans(12.5, color: AppColors.textTertiary))),
-                ),
+                // Nothing to show yet may just mean the ledger is still loading.
+                child: !repo.loaded
+                    ? const SurfaceCard(
+                        clip: true, padding: EdgeInsets.zero, child: ShimmerRows(rows: 3))
+                    : SurfaceCard(
+                        padding: const EdgeInsets.all(18),
+                        child: Center(
+                            child: Text('No statements generated yet.',
+                                style: AppType.sans(12.5, color: AppColors.textTertiary))),
+                      ),
               )
             else
               for (final (i, s) in statements.indexed) ...[

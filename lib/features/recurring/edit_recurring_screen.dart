@@ -21,6 +21,7 @@ import '../../domain/models/tag.dart';
 import '../../domain/recurrence.dart';
 import '../../domain/shared/shared_models.dart';
 import '../../domain/shared/split_math.dart';
+import '../../widgets/async.dart';
 import '../../widgets/sheets.dart';
 
 /// Create or edit a recurring rule. Persists through [RecurringWriter]
@@ -46,6 +47,10 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
   late int _anchorDay;
   late RecurringMode _mode;
   bool _saving = false;
+
+  /// Flipped on the first Save press with an invalid field, so the form stays
+  /// quiet until the user has actually asked to save.
+  bool _showErrors = false;
 
   // Shared-expense split (expense kind only). When [_shared] is on, each
   // occurrence generates a shared expense with [_connectionId] instead of a
@@ -135,14 +140,31 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
 
   int get _amountRupees => int.tryParse(_amountCtrl.text.trim()) ?? 0;
 
-  bool get _canSave {
-    if (_saving || _amountRupees <= 0) return false;
-    if (_sourceSubId == null) return false;
-    if (_isTransfer && (_destSubId == null || _destSubId == _sourceSubId)) {
-      return false;
+  /// Per-field problems keyed by row. Recomputed on every build, so a message
+  /// disappears the moment its field is fixed.
+  Map<String, String> _errors(Connection? conn, bool splitOk) {
+    final e = <String, String>{};
+    if (_amountRupees <= 0) e['amount'] = 'Enter an amount above ₹0.';
+    if (_sourceSubId == null) {
+      e['source'] = _isIncome ? 'Choose where the money lands.' : 'Choose an account.';
     }
-    if (_shared && _connectionId == null) return false;
-    return true;
+    if (_isTransfer) {
+      if (_destSubId == null) {
+        e['dest'] = 'Choose a destination account.';
+      } else if (_destSubId == _sourceSubId) {
+        e['dest'] = 'Pick an account different from the source.';
+      }
+    }
+    if (_isExpense && _shared) {
+      if (conn == null) {
+        e['friend'] = 'Choose the friend to split with.';
+      } else if (!splitOk) {
+        e['split'] = _splitMethod == SplitMethod.exact
+            ? 'Exact shares must add up to the amount.'
+            : 'Everyone included needs a share above ₹0.';
+      }
+    }
+    return e;
   }
 
   /// Split-specific validity (exact rows sum to the total; every non-payer share
@@ -387,8 +409,8 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
       remaining = remainingFor(totalMinor, parts);
       splitOk = _splitValid(split, me.uid, remaining);
     }
-    final saveOk =
-        _canSave && (!(_isExpense && _shared) || (conn != null && splitOk));
+    final errors = _errors(conn, splitOk);
+    final shown = _showErrors ? errors : const <String, String>{};
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -405,23 +427,27 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
               Expanded(
                   child: Text(_isEditing ? 'Edit schedule' : 'New schedule',
                       textAlign: TextAlign.center, style: AppType.sans(15, weight: FontWeight.w600))),
+              // Save stays tappable even when invalid — pressing it reveals
+              // which field is at fault instead of silently doing nothing.
               GestureDetector(
-                onTap: saveOk ? () => _save(repo) : null,
+                onTap: _saving
+                    ? null
+                    : () => errors.isEmpty
+                        ? _save(repo)
+                        : setState(() => _showErrors = true),
                 child: Container(
                   height: 32,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                      color: saveOk ? AppColors.green : AppColors.fillStrong,
-                      borderRadius: BorderRadius.circular(10)),
+                      color: AppColors.green, borderRadius: BorderRadius.circular(10)),
                   child: _saving
                       ? const SizedBox(
                           width: 15, height: 15,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFEAF3EC)))
                       : Text('Save',
                           style: AppType.sans(13,
-                              weight: FontWeight.w600,
-                              color: saveOk ? AppColors.textOnInk : AppColors.textQuaternary)),
+                              weight: FontWeight.w600, color: AppColors.textOnInk)),
                 ),
               ),
             ]),
@@ -446,7 +472,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                 ),
                 const SizedBox(height: 14),
                 _card([
-                  _fieldRow('Amount', child: TextField(
+                  _fieldRow('Amount', error: shown['amount'], child: TextField(
                     controller: _amountCtrl,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -472,20 +498,22 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                   _divider(),
                   _navRow(_isIncome ? 'To' : (_isExpense && _shared ? 'Pay from' : 'From'),
                       _subLabel(repo, _sourceSubId),
-                      () => _pickAccount(repo, isDest: false)),
+                      () => _pickAccount(repo, isDest: false),
+                      error: shown['source'], loading: !repo.loaded),
                   if (_isTransfer) ...[
                     _divider(),
-                    _navRow('To', _subLabel(repo, _destSubId), () => _pickAccount(repo, isDest: true)),
+                    _navRow('To', _subLabel(repo, _destSubId), () => _pickAccount(repo, isDest: true),
+                        error: shown['dest'], loading: !repo.loaded),
                   ],
                   if (!_isTransfer) ...[
                     _divider(),
                     _navRow('Tag', _tagId == null ? 'Uncategorized' : (repo.tagById(_tagId)?.name ?? 'Uncategorized'),
-                        () => _pickTag(repo)),
+                        () => _pickTag(repo), loading: !repo.loaded),
                   ],
                 ]),
                 if (_isExpense) ...[
                   const SizedBox(height: 14),
-                  _sharedCard(me, connections, conn, friendUid, split, remaining),
+                  _sharedCard(me, connections, conn, friendUid, split, remaining, shown),
                 ],
                 const SizedBox(height: 14),
                 _card([
@@ -536,22 +564,53 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
 
   Widget _divider() => const Divider(height: 1, thickness: 1, color: AppColors.hairline);
 
-  Widget _fieldRow(String label, {required Widget child}) => Padding(
+  /// Row label, tinted when [error] is set so the offending field is obvious.
+  Widget _rowLabel(String label, String? error) => SizedBox(
+        width: 88,
+        child: Text(label,
+            style: AppType.label.copyWith(
+                fontWeight: FontWeight.w500,
+                color: error == null ? null : AppColors.terracottaText)),
+      );
+
+  Widget _errorText(String message) => Padding(
+        padding: const EdgeInsets.only(left: 88, top: 2),
+        child: Text(message,
+            style: AppType.sans(11, height: 1.3, color: AppColors.terracottaText)),
+      );
+
+  Widget _fieldRow(String label, {required Widget child, String? error}) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Row(children: [
-          SizedBox(width: 88, child: Text(label, style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
-          Expanded(child: child),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            _rowLabel(label, error),
+            Expanded(child: child),
+          ]),
+          if (error != null) _errorText(error),
         ]),
       );
 
-  Widget _navRow(String label, String value, VoidCallback onTap) => InkWell(
+  Widget _navRow(String label, String value, VoidCallback onTap,
+          {String? error, bool loading = false}) =>
+      InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-          child: Row(children: [
-            SizedBox(width: 88, child: Text(label, style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
-            Expanded(child: Text(value, style: AppType.sans(13.5, weight: FontWeight.w500))),
-            const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              _rowLabel(label, error),
+              // Shimmer rather than a stand-in "Select account" while the
+              // ledger's accounts are still arriving.
+              Expanded(
+                child: loading
+                    ? const Align(
+                        alignment: Alignment.centerLeft,
+                        child: ShimmerBox(width: 140, height: 13))
+                    : Text(value, style: AppType.sans(13.5, weight: FontWeight.w500)),
+              ),
+              const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),
+            ]),
+            if (error != null) _errorText(error),
           ]),
         ),
       );
@@ -580,7 +639,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
       );
 
   Widget _sharedCard(SharedUser? me, List<Connection> connections, Connection? conn,
-      String? friendUid, SplitResult? split, int remaining) {
+      String? friendUid, SplitResult? split, int remaining, Map<String, String> shown) {
     final canShare = me != null && connections.isNotEmpty;
     final children = <Widget>[
       Padding(
@@ -617,7 +676,8 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
     if (_shared && canShare) {
       children.add(_divider());
       final friendName = conn == null || friendUid == null ? 'Choose friend' : conn.displayName(friendUid);
-      children.add(_navRow('With', friendName, () => _pickFriend(me, connections)));
+      children.add(_navRow('With', friendName, () => _pickFriend(me, connections),
+          error: shown['friend']));
       if (conn != null && friendUid != null) {
         children.add(_divider());
         children.add(Padding(

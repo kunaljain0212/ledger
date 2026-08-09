@@ -23,27 +23,31 @@ Future<void> exportLedgerData(BuildContext context, WidgetRef ref) async {
   }
 
   final stamp = isoDate(recurrenceToday());
-  final dir = await getTemporaryDirectory();
-  final files = <XFile>[];
+  try {
+    final dir = await getTemporaryDirectory();
+    final files = <XFile>[];
 
-  final txCsv = transactionsCsv(repo);
-  final txFile = File('${dir.path}/ledger-transactions-$stamp.csv');
-  await txFile.writeAsString(txCsv);
-  files.add(XFile(txFile.path, mimeType: 'text/csv'));
+    final txCsv = transactionsCsv(repo);
+    final txFile = File('${dir.path}/ledger-transactions-$stamp.csv');
+    await txFile.writeAsString(txCsv);
+    files.add(XFile(txFile.path, mimeType: 'text/csv'));
 
-  final accFile = File('${dir.path}/ledger-accounts-$stamp.csv');
-  await accFile.writeAsString(accountsCsv(repo));
-  files.add(XFile(accFile.path, mimeType: 'text/csv'));
+    final accFile = File('${dir.path}/ledger-accounts-$stamp.csv');
+    await accFile.writeAsString(accountsCsv(repo));
+    files.add(XFile(accFile.path, mimeType: 'text/csv'));
 
-  final result = await SharePlus.instance.share(ShareParams(
-    files: files,
-    subject: 'Ledger export $stamp',
-  ));
+    final result = await SharePlus.instance.share(ShareParams(
+      files: files,
+      subject: 'Ledger export $stamp',
+    ));
 
-  if (!context.mounted) return;
-  if (result.status == ShareResultStatus.success) {
-    _snack(context,
-        'Exported ${repo.transactions.length} transactions and ${repo.subAccounts.length} balances.');
+    if (!context.mounted) return;
+    if (result.status == ShareResultStatus.success) {
+      _snack(context,
+          'Exported ${repo.transactions.length} transactions and ${repo.subAccounts.length} balances.');
+    }
+  } catch (_) {
+    if (context.mounted) _snack(context, "Couldn't export — nothing was shared.");
   }
 }
 

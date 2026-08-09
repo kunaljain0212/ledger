@@ -8,6 +8,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
@@ -33,14 +34,32 @@ class StatementDetailScreen extends ConsumerWidget {
       return Scaffold(
         backgroundColor: AppColors.canvas,
         body: SafeArea(
-          child: Column(children: [
-            const BackHeader(label: 'Statements'),
-            const SizedBox(height: 48),
-            Text('Statement not found', style: AppType.sans(15, weight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text('No statements have been generated yet.',
-                style: AppType.sans(12.5, color: AppColors.textTertiary)),
-          ]),
+          // Statements may still be in flight — shimmer the summary card rather
+          // than declaring none exist.
+          child: !repo.loaded
+              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
+                  BackHeader(label: 'Statements'),
+                  SizedBox(height: 14),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: Insets.xl),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      ShimmerBox(width: 80, height: 20, radius: Radii.badge),
+                      SizedBox(height: 10),
+                      ShimmerBox(width: 210, height: 22),
+                      SizedBox(height: 18),
+                      SurfaceCard(
+                          clip: true, padding: EdgeInsets.zero, child: ShimmerRows(rows: 3)),
+                    ]),
+                  ),
+                ])
+              : Column(children: [
+                  const BackHeader(label: 'Statements'),
+                  const SizedBox(height: 48),
+                  Text('Statement not found', style: AppType.sans(15, weight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Text('No statements have been generated yet.',
+                      style: AppType.sans(12.5, color: AppColors.textTertiary)),
+                ]),
         ),
       );
     }
@@ -125,9 +144,10 @@ class StatementDetailScreen extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: _Action(
+                  child: BusyButton(
                     label: 'Mark as paid',
-                    green: false,
+                    outline: true,
+                    fontSize: 13,
                     onTap: () async {
                       final ok = await showLedgerConfirm(
                         context,
@@ -143,8 +163,14 @@ class StatementDetailScreen extends ConsumerWidget {
                         _snack(context, "Not signed in — can't update.");
                         return;
                       }
-                      await writer.markPaid(statement.id);
-                      if (context.mounted) _snack(context, 'Statement marked as paid');
+                      try {
+                        await writer.markPaid(statement.id);
+                        if (context.mounted) _snack(context, 'Statement marked as paid');
+                      } catch (_) {
+                        if (context.mounted) {
+                          _snack(context, "Couldn't update the statement — nothing changed.");
+                        }
+                      }
                     },
                   ),
                 ),

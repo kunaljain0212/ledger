@@ -13,6 +13,7 @@ import '../../data/notification_planner.dart';
 import '../../data/notification_service.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../app_lock/lock_controller.dart';
 import 'export_data.dart';
@@ -29,11 +30,25 @@ final packageInfoProvider = FutureProvider<PackageInfo?>((_) async {
 
 /// A single settings row description.
 class _Row {
-  const _Row(this.label, {this.value = '', this.sub = '', this.onTap, this.muted = false});
+  const _Row(this.label,
+      {this.value = '',
+      this.sub = '',
+      this.onTap,
+      this.asyncTap,
+      this.muted = false,
+      this.loading = false});
   final String label;
   final String value;
   final String sub;
   final VoidCallback? onTap;
+
+  /// Rows whose tap awaits real work (export, permission prompts): the row
+  /// spins and refuses further taps until it finishes.
+  final Future<void> Function()? asyncTap;
+
+  /// True while [value] isn't known yet — shows a shimmer instead of a
+  /// placeholder figure.
+  final bool loading;
 
   /// "Coming soon": rendered visually muted; tapping explains instead of
   /// pretending to work.
@@ -56,11 +71,13 @@ class MoreScreen extends ConsumerWidget {
     final settings = ref.watch(appSettingsProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
     final notificationsOn = ref.watch(notificationsEnabledProvider);
-    final lockStatus = ref.watch(appLockStatusProvider).valueOrNull ?? '…';
+    final lockAsync = ref.watch(appLockStatusProvider);
+    final lockStatus = lockAsync.valueOrNull ?? '';
     final info = ref.watch(packageInfoProvider).valueOrNull;
 
     // Identity status (watches userChanges so linking updates instantly).
-    final user = ref.watch(currentUserProvider).valueOrNull;
+    final userAsync = ref.watch(currentUserProvider);
+    final user = userAsync.valueOrNull;
     final linked = user != null && !user.isAnonymous;
     final linkedEmail = user?.email ??
         user?.providerData
@@ -126,6 +143,7 @@ class MoreScreen extends ConsumerWidget {
               sub: linked
                   ? 'Your data is tied to your signed-in account'
                   : 'Link Google or email so your data survives this device',
+              loading: userAsync.isLoading,
               onTap: () => context.push('/account')),
         ],
       ),
@@ -133,8 +151,13 @@ class MoreScreen extends ConsumerWidget {
         'Ledger',
         [
           _Row('Recurring transactions',
-              value: '$activeRecurring active', onTap: () => context.push('/recurring')),
-          _Row('Tags', value: '${repo.tags.length}', onTap: () => context.push('/tags')),
+              value: '$activeRecurring active',
+              loading: !repo.loaded,
+              onTap: () => context.push('/recurring')),
+          _Row('Tags',
+              value: '${repo.tags.length}',
+              loading: !repo.loaded,
+              onTap: () => context.push('/tags')),
           _Row('Friends',
               sub: 'Split expenses and settle up',
               onTap: () => context.push('/friends')),
@@ -174,6 +197,7 @@ class MoreScreen extends ConsumerWidget {
         [
           _Row('App lock',
               value: lockStatus,
+              loading: lockAsync.isLoading,
               onTap: () async {
                 await context.push('/app-lock');
                 ref.invalidate(appLockStatusProvider);
@@ -195,11 +219,11 @@ class MoreScreen extends ConsumerWidget {
         [
           _Row('Export data',
               sub: 'Transactions & balances as CSV, via the share sheet',
-              onTap: () => exportLedgerData(context, ref)),
+              asyncTap: () => exportLedgerData(context, ref)),
           _Row('Notifications',
               value: notificationsOn ? 'On' : 'Off',
               sub: 'Card due-date and recurring-review reminders',
-              onTap: toggleNotifications),
+              asyncTap: toggleNotifications),
         ],
       ),
       if (kDebugMode)
@@ -403,12 +427,30 @@ class _Group extends StatelessWidget {
   }
 }
 
-class _SettingsRow extends StatelessWidget {
+class _SettingsRow extends StatefulWidget {
   const _SettingsRow(this.row);
   final _Row row;
 
   @override
+  State<_SettingsRow> createState() => _SettingsRowState();
+}
+
+class _SettingsRowState extends State<_SettingsRow> {
+  bool _busy = false;
+
+  Future<void> _runAsync(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final row = widget.row;
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       child: Row(
@@ -430,14 +472,24 @@ class _SettingsRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          if (row.value.isNotEmpty)
+          if (row.loading)
+            const ShimmerBox(width: 54, height: 11)
+          else if (row.value.isNotEmpty)
             Text(
               row.value,
               style: AppType.sans(12.5,
                   weight: FontWeight.w500, color: AppColors.textTertiary),
             ),
+          if (_busy) ...[
+            const SizedBox(width: 7),
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.green),
+            ),
+          ]
           // Chevron only for rows that actually navigate/act.
-          if (row.onTap != null && !row.muted) ...[
+          else if ((row.onTap ?? row.asyncTap) != null && !row.muted) ...[
             const SizedBox(width: 7),
             const Icon(Icons.chevron_right, size: 15, color: AppColors.textQuaternary),
           ],
@@ -447,7 +499,7 @@ class _SettingsRow extends StatelessWidget {
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: row.onTap,
+      onTap: row.asyncTap != null ? () => _runAsync(row.asyncTap!) : row.onTap,
       child: row.muted ? Opacity(opacity: .5, child: content) : content,
     );
   }

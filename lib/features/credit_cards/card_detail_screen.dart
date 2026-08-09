@@ -12,6 +12,7 @@ import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/card_statement.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
@@ -39,14 +40,40 @@ class CardDetailScreen extends ConsumerWidget {
       return Scaffold(
         backgroundColor: AppColors.canvas,
         body: SafeArea(
-          child: Column(children: [
-            const BackHeader(label: 'Accounts'),
-            const SizedBox(height: 48),
-            Text('Card not found', style: AppType.sans(15, weight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Text('It may have been archived or deleted.',
-                style: AppType.sans(12.5, color: AppColors.textTertiary)),
-          ]),
+          // Before the ledger loads the card simply isn't there yet — shimmer
+          // the hero instead of reporting it missing.
+          child: !repo.loaded
+              ? Column(children: [
+                  const BackHeader(label: 'Accounts'),
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                          color: AppColors.inkCard,
+                          borderRadius: BorderRadius.circular(Radii.heroCard)),
+                      child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        ShimmerBox(width: 120, height: 14, onInk: true),
+                        SizedBox(height: 18),
+                        ShimmerBox(width: 90, height: 10, onInk: true),
+                        SizedBox(height: 8),
+                        ShimmerBox(width: 170, height: 34, onInk: true),
+                        SizedBox(height: 16),
+                        ShimmerBox(width: double.infinity, height: 7, onInk: true),
+                      ]),
+                    ),
+                  ),
+                ])
+              : Column(children: [
+                  const BackHeader(label: 'Accounts'),
+                  const SizedBox(height: 48),
+                  Text('Card not found', style: AppType.sans(15, weight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Text('It may have been archived or deleted.',
+                      style: AppType.sans(12.5, color: AppColors.textTertiary)),
+                ]),
         ),
       );
     }

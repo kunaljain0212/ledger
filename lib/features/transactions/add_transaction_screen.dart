@@ -111,7 +111,10 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       _type = widget.args!.initialKind!;
     }
     // Re-evaluate Save gating and the amount preview as the user types.
-    _amountCtrl.addListener(() => setState(() {}));
+    _amountCtrl.addListener(() {
+      setState(() {});
+      _revalidateIfShowing();
+    });
   }
 
   @override
@@ -154,11 +157,42 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     return rupees * 100 + paise;
   }
 
-  bool get _canSave =>
-      _amountMinor > 0 &&
-      !_saving &&
-      _sourceSubId != null &&
-      (!_isTransfer || (_destSubId != null && _destSubId != _sourceSubId));
+  // Per-field validation messages, set when Save is pressed and cleared as
+  // soon as the field is fixed. Save stays tappable even when the form is
+  // incomplete — a dead grey button tells the user nothing about *why*.
+  String? _amountError;
+  String? _sourceError;
+  String? _destError;
+
+  /// Fills the field errors and returns whether the form can be saved.
+  bool _validate() {
+    final amount = _amountMinor <= 0 ? 'Enter an amount above ₹0' : null;
+    final source = _sourceSubId == null
+        ? (_isDestinationKind ? 'Choose the account it came into' : 'Choose the account it came from')
+        : null;
+    final dest = !_isTransfer
+        ? null
+        : _destSubId == null
+            ? 'Choose the account to move money into'
+            : _destSubId == _sourceSubId
+                ? 'Pick a different account than the one above'
+                : null;
+    setState(() {
+      _amountError = amount;
+      _sourceError = source;
+      _destError = dest;
+    });
+    return amount == null && source == null && dest == null;
+  }
+
+  /// Re-checks only the fields that already show an error, so a message
+  /// disappears the moment the user fixes it.
+  void _revalidateIfShowing() {
+    if (_amountError == null && _sourceError == null && _destError == null) {
+      return;
+    }
+    _validate();
+  }
 
   String get _amtLabel => switch (_type) {
         TransactionKind.income => 'AMOUNT RECEIVED',
@@ -219,6 +253,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     );
     if (picked != null) {
       setState(() => isDest ? _destSubId = picked : _sourceSubId = picked);
+      _revalidateIfShowing();
     }
   }
 
@@ -465,13 +500,22 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                       textAlign: TextAlign.center,
                       style: AppType.sans(15, weight: FontWeight.w600))),
               GestureDetector(
-                onTap: _canSave ? () => _save(repo) : null,
+                onTap: _saving
+                    ? null
+                    : () {
+                        if (!_validate()) {
+                          if (_amountError != null) _amountFocus.requestFocus();
+                          _snack('Check the highlighted fields below');
+                          return;
+                        }
+                        _save(repo);
+                      },
                 child: Container(
                   height: 32,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: _canSave ? AppColors.green : AppColors.fillStrong,
+                    color: _saving ? AppColors.greenHover : AppColors.green,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: _saving
@@ -482,8 +526,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                               strokeWidth: 2, color: Color(0xFFEAF3EC)))
                       : Text('Save',
                           style: AppType.sans(13,
-                              weight: FontWeight.w600,
-                              color: _canSave ? AppColors.textOnInk : AppColors.textQuaternary)),
+                              weight: FontWeight.w600, color: AppColors.textOnInk)),
                 ),
               ),
             ]),
@@ -500,7 +543,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   TransactionKind.income,
                   TransactionKind.transfer
                 ])
-                  Expanded(child: _Segment(t, selected: _type == t, onTap: () => setState(() => _type = t))),
+                  Expanded(
+                      child: _Segment(t, selected: _type == t, onTap: () {
+                    setState(() => _type = t);
+                    _revalidateIfShowing();
+                  })),
               ]),
             ),
           ),
@@ -534,8 +581,16 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                 ),
               ]),
               const SizedBox(height: 4),
-              Text(_amountMinor > 0 ? MoneyFormatter.magnitude(money) : 'Enter an amount to continue',
-                  style: AppType.sans(11.5, color: AppColors.textTertiary)),
+              Text(
+                  _amountError ??
+                      (_amountMinor > 0
+                          ? MoneyFormatter.magnitude(money)
+                          : 'Enter an amount to continue'),
+                  style: AppType.sans(11.5,
+                      weight: _amountError != null ? FontWeight.w600 : FontWeight.w400,
+                      color: _amountError != null
+                          ? AppColors.terracottaText
+                          : AppColors.textTertiary)),
             ]),
           ),
           const SizedBox(height: 20),
@@ -564,12 +619,14 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                     _NavRow(
                       label: _isDestinationKind ? 'To' : 'From',
                       value: _subLabel(repo, _sourceSubId),
+                      error: _sourceError,
                       onTap: () => _pickAccount(repo, isDest: false),
                     ),
                     if (_isTransfer)
                       _NavRow(
                         label: 'To',
                         value: _subLabel(repo, _destSubId),
+                        error: _destError,
                         onTap: () => _pickAccount(repo, isDest: true),
                       ),
                     if (!_isTransfer)
@@ -652,21 +709,47 @@ class _TextRow extends StatelessWidget {
 }
 
 class _NavRow extends StatelessWidget {
-  const _NavRow({required this.label, required this.value, required this.onTap});
+  const _NavRow(
+      {required this.label,
+      required this.value,
+      required this.onTap,
+      this.error});
   final String label;
   final String value;
   final VoidCallback onTap;
 
+  /// When set, the row is tinted and the message is shown under the value.
+  final String? error;
+
   @override
   Widget build(BuildContext context) {
+    final bad = error != null;
     return InkWell(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.hairline))),
-        child: Row(children: [
-          SizedBox(width: 64, child: Text(label, style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
-          Expanded(child: Text(value, style: AppType.sans(13.5, weight: FontWeight.w500))),
+        decoration: BoxDecoration(
+          color: bad ? AppColors.terracottaTintBg : null,
+          border: const Border(bottom: BorderSide(color: AppColors.hairline)),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+              width: 64,
+              child: Text(label,
+                  style: AppType.label.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: bad ? AppColors.terracottaText : null))),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(value, style: AppType.sans(13.5, weight: FontWeight.w500)),
+              if (bad) ...[
+                const SizedBox(height: 3),
+                Text(error!,
+                    style: AppType.sans(11,
+                        weight: FontWeight.w500, color: AppColors.terracottaText)),
+              ],
+            ]),
+          ),
           const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),
         ]),
       ),

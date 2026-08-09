@@ -7,6 +7,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/money/money.dart';
 import '../../core/money/money_formatter.dart';
+import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
@@ -17,6 +18,7 @@ import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/recurring_rule.dart';
 import '../transactions/add_transaction_screen.dart';
 import '../transactions/transactions_screen.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/transaction_row.dart';
@@ -44,10 +46,20 @@ class HomeScreen extends ConsumerWidget {
     final hidden = ref.watch(hiddenBalanceProvider);
     final recent = repo.transactions.take(4).toList();
 
-    if (!repo.loaded) {
-      return SafeArea(
-        bottom: false,
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        color: AppColors.green,
+        // Balances stream live from Firestore, so a pull re-runs what does not
+        // stream: due recurring/statement generation and the shared pull.
+        onRefresh: () async {
+          await ref.read(catchupRunnerProvider).run();
+          if (ref.read(sharedUserProvider) != null) {
+            await refreshSharedLedger(ref);
+          }
+        },
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 116),
           children: [
             _Header(
@@ -55,72 +67,142 @@ class HomeScreen extends ConsumerWidget {
               onToggleHidden: () => ref.read(hiddenBalanceProvider.notifier).toggle(),
               onMore: () => context.push('/more'),
             ),
-            const SizedBox(height: 120),
-            const Center(
-                child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.green))),
-            const SizedBox(height: 12),
-            Center(
-                child: Text('Loading your ledger…',
-                    style: AppType.sans(12, color: AppColors.textTertiary))),
+            // Until the ledger has loaded every figure is shimmered in place,
+            // so no number ever appears to change on its own once it lands.
+            if (!repo.loaded)
+              const _HomeSkeleton()
+            else ...[
+              const SizedBox(height: Insets.lg),
+              _NetWorthCard(
+                summary: summary,
+                hidden: hidden,
+                onAssets: onOpenAccounts,
+                onCardDebt: onOpenCreditCards,
+              ),
+              if (_overdue(repo) case final ov?) ...[
+                const SizedBox(height: Insets.md),
+                _OverdueBanner(
+                    info: ov, hidden: hidden, onTap: () => context.push('/card', extra: ov.cardId)),
+              ],
+              const SizedBox(height: Insets.lg),
+              const _QuickActions(),
+              const SizedBox(height: Insets.section),
+              _ThisMonth(
+                summary: summary,
+                hidden: hidden,
+                onStats: onOpenStats,
+                onIncome: () => onOpenActivity?.call(
+                    const ActivityViewRequest(kindFilter: 'Income')),
+                onSpending: () => onOpenActivity?.call(
+                    const ActivityViewRequest(kindFilter: 'Expenses')),
+              ),
+              const _FriendsCard(),
+              const SizedBox(height: Insets.section),
+              _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
+              if (_upcoming(repo).isNotEmpty) ...[
+                const SizedBox(height: Insets.section),
+                _ComingUp(repo: repo, items: _upcoming(repo), hidden: hidden),
+              ],
+              const SizedBox(height: Insets.section),
+              _Recent(
+                repo: repo,
+                hidden: hidden,
+                transactions: recent,
+                onHistory: () => onOpenActivity?.call(const ActivityViewRequest()),
+              ),
+            ],
           ],
         ),
-      );
-    }
-
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 116),
-        children: [
-          _Header(
-            hidden: hidden,
-            onToggleHidden: () => ref.read(hiddenBalanceProvider.notifier).toggle(),
-            onMore: () => context.push('/more'),
-          ),
-          const SizedBox(height: Insets.lg),
-          _NetWorthCard(
-            summary: summary,
-            hidden: hidden,
-            onAssets: onOpenAccounts,
-            onCardDebt: onOpenCreditCards,
-          ),
-          if (_overdue(repo) case final ov?) ...[
-            const SizedBox(height: Insets.md),
-            _OverdueBanner(
-                info: ov, hidden: hidden, onTap: () => context.push('/card', extra: ov.cardId)),
-          ],
-          const SizedBox(height: Insets.lg),
-          const _QuickActions(),
-          const SizedBox(height: Insets.section),
-          _ThisMonth(
-            summary: summary,
-            hidden: hidden,
-            onStats: onOpenStats,
-            onIncome: () => onOpenActivity?.call(
-                const ActivityViewRequest(kindFilter: 'Income')),
-            onSpending: () => onOpenActivity?.call(
-                const ActivityViewRequest(kindFilter: 'Expenses')),
-          ),
-          const _FriendsCard(),
-          const SizedBox(height: Insets.section),
-          _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
-          if (_upcoming(repo).isNotEmpty) ...[
-            const SizedBox(height: Insets.section),
-            _ComingUp(repo: repo, items: _upcoming(repo), hidden: hidden),
-          ],
-          const SizedBox(height: Insets.section),
-          _Recent(
-            repo: repo,
-            hidden: hidden,
-            transactions: recent,
-            onHistory: () => onOpenActivity?.call(const ActivityViewRequest()),
-          ),
-        ],
       ),
     );
+  }
+}
+
+/// Home while the ledger loads: the real layout with every number replaced by a
+/// shimmer of the same shape. Quick actions are static, so they stay live.
+class _HomeSkeleton extends StatelessWidget {
+  const _HomeSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      const SizedBox(height: Insets.lg),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+          decoration: BoxDecoration(
+            color: AppColors.inkCard,
+            borderRadius: BorderRadius.circular(Radii.heroCard),
+          ),
+          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ShimmerBox(width: 92, height: 12, onInk: true),
+            SizedBox(height: 13),
+            ShimmerBox(width: 200, height: 40, onInk: true),
+            SizedBox(height: 14),
+            ShimmerBox(width: 168, height: 16, onInk: true),
+            SizedBox(height: 18),
+            Row(children: [
+              Expanded(
+                  child: ShimmerBox(
+                      width: double.infinity, height: 58, radius: 13, onInk: true)),
+              SizedBox(width: 10),
+              Expanded(
+                  child: ShimmerBox(
+                      width: double.infinity, height: 58, radius: 13, onInk: true)),
+            ]),
+          ]),
+        ),
+      ),
+      const SizedBox(height: Insets.lg),
+      const _QuickActions(),
+      const SizedBox(height: Insets.section),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SectionHeader('This month'),
+          const SurfaceCard(
+            padding: EdgeInsets.all(16),
+            child: Column(children: [
+              Row(children: [
+                Expanded(
+                    child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    ShimmerBox(width: 62, height: 11),
+                    SizedBox(height: 7),
+                    ShimmerBox(width: 96, height: 18),
+                  ]),
+                )),
+                Expanded(
+                    child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    ShimmerBox(width: 62, height: 11),
+                    SizedBox(height: 7),
+                    ShimmerBox(width: 96, height: 18),
+                  ]),
+                )),
+              ]),
+              SizedBox(height: 14),
+              ShimmerBox(width: double.infinity, height: 9, radius: 5),
+              SizedBox(height: 11),
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                ShimmerBox(width: 104, height: 12),
+                ShimmerBox(width: 104, height: 12),
+              ]),
+            ]),
+          ),
+          const SizedBox(height: Insets.section),
+          const SectionHeader('Accounts'),
+          const SurfaceCard(clip: true, padding: EdgeInsets.zero, child: ShimmerRows()),
+          const SizedBox(height: Insets.section),
+          const SectionHeader('Recent'),
+          const SurfaceCard(
+              clip: true, padding: EdgeInsets.zero, child: ShimmerRows(rows: 4)),
+        ]),
+      ),
+    ]);
   }
 }
 
@@ -807,8 +889,14 @@ class _FriendsCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final me = ref.watch(sharedUserProvider);
     if (me == null) return const SizedBox.shrink();
-    final ledger = ref.watch(sharedLedgerProvider).valueOrNull;
-    if (ledger == null || ledger.connections.isEmpty) return const SizedBox.shrink();
+    final async = ref.watch(sharedLedgerProvider);
+    final ledger = async.valueOrNull;
+    // No snapshot yet: shimmer the card rather than showing zeros that would
+    // later "change" into the real balances.
+    if (ledger == null) {
+      return async.isLoading ? const _FriendsSkeleton() : const SizedBox.shrink();
+    }
+    if (ledger.connections.isEmpty) return const SizedBox.shrink();
 
     var owed = 0, owe = 0, review = 0;
     for (final c in ledger.connections) {
@@ -831,6 +919,8 @@ class _FriendsCard extends ConsumerWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SectionHeader('Friends',
             trailing: 'Open →', onTrailingTap: () => context.push('/friends')),
+        // Visible while the ledger refetches, so a balance never swaps silently.
+        RefreshBar(active: async.isLoading),
         InkWell(
           onTap: () => context.push('/friends'),
           borderRadius: BorderRadius.circular(Radii.card),
@@ -869,4 +959,43 @@ class _FriendsCard extends ConsumerWidget {
           ]),
         ),
       );
+}
+
+/// Friends card while its first snapshot is in flight — same shape, no numbers.
+class _FriendsSkeleton extends StatelessWidget {
+  const _FriendsSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.only(top: Insets.section, left: Insets.xl, right: Insets.xl),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionHeader('Friends'),
+        RefreshBar(),
+        SurfaceCard(
+          padding: EdgeInsets.all(16),
+          child: Row(children: [
+            Expanded(
+                child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ShimmerBox(width: 72, height: 11),
+                SizedBox(height: 7),
+                ShimmerBox(width: 88, height: 17),
+              ]),
+            )),
+            Expanded(
+                child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ShimmerBox(width: 72, height: 11),
+                SizedBox(height: 7),
+                ShimmerBox(width: 88, height: 17),
+              ]),
+            )),
+          ]),
+        ),
+      ]),
+    );
+  }
 }
