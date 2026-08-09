@@ -479,7 +479,13 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     for (var i = 0; i < entry.value.length; i++)
                       _SwipeActions(
                         txn: entry.value[i],
-                        onDuplicate: () => _duplicate(entry.value[i]),
+                        // Duplicating a split would detach the copy from its
+                        // shared document (and a participant's share row has no
+                        // account to copy at all) — same rule the detail screen
+                        // applies.
+                        onDuplicate: entry.value[i].sharedExpenseId != null
+                            ? null
+                            : () => _duplicate(entry.value[i]),
                         onDestructive: _destructiveActionFor(entry.value[i]),
                         child: TransactionRow(
                           entry.value[i],
@@ -520,7 +526,12 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   /// would silently come back.
   _SwipeAction? _destructiveActionFor(LedgerTransaction t) {
     if (t.statementId != null) return null;
-    if (t.sharedExpenseId != null && t.kind == TransactionKind.expense) {
+    if (t.sharedExpenseId != null) {
+      // Settlement rows carry a settlement id in `sharedExpenseId`, not an
+      // expense id. Deleting one tombstones a document `reconcileMyLedger`
+      // can never recreate (TransactionWriter.create refuses an existing doc),
+      // stranding the account balance — so they are never swipe-deletable.
+      if (t.kind != TransactionKind.expense) return null;
       final me = ref.read(sharedUserProvider);
       final ledger = ref.read(sharedLedgerProvider).valueOrNull;
       final expense = ledger?.expenses
@@ -621,24 +632,30 @@ class _SwipeActions extends StatelessWidget {
   });
   final LedgerTransaction txn;
   final Widget child;
-  final VoidCallback onDuplicate;
+  final VoidCallback? onDuplicate;
   final _SwipeAction? onDestructive;
 
   @override
   Widget build(BuildContext context) {
     final destructive = onDestructive;
+    final duplicate = onDuplicate;
     return Dismissible(
       key: ValueKey(txn.id),
-      direction: destructive == null
-          ? DismissDirection.startToEnd
-          : DismissDirection.horizontal,
-      background: _background(
-        alignment: Alignment.centerLeft,
-        color: AppColors.fillStrong,
-        fg: AppColors.neutralFg,
-        icon: Icons.copy_all_outlined,
-        label: 'Duplicate',
-      ),
+      direction: switch ((duplicate != null, destructive != null)) {
+        (true, true) => DismissDirection.horizontal,
+        (true, false) => DismissDirection.startToEnd,
+        (false, true) => DismissDirection.endToStart,
+        (false, false) => DismissDirection.none,
+      },
+      background: duplicate == null
+          ? const SizedBox.shrink()
+          : _background(
+              alignment: Alignment.centerLeft,
+              color: AppColors.fillStrong,
+              fg: AppColors.neutralFg,
+              icon: Icons.copy_all_outlined,
+              label: 'Duplicate',
+            ),
       secondaryBackground: destructive == null
           ? const SizedBox.shrink()
           : _background(
@@ -650,7 +667,7 @@ class _SwipeActions extends StatelessWidget {
             ),
       confirmDismiss: (direction) async {
         if (direction == DismissDirection.startToEnd) {
-          onDuplicate();
+          duplicate?.call();
         } else if (destructive != null) {
           await destructive.run();
         }
