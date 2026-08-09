@@ -134,7 +134,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
   }
 
   Widget _totalsCard(int owedToMe, int iOwe) => Container(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 18),
         decoration: BoxDecoration(
           color: AppColors.inkCard,
           borderRadius: BorderRadius.circular(Radii.heroCard),
@@ -148,19 +148,24 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
         ),
       );
 
+  // Same column geometry as the Home screen's Friends card: the 12pt inset on
+  // each side keeps the divider from crowding the label and the amount.
   Widget _totalCol(String label, Money m, Color color) => Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label.toUpperCase(),
-                style: AppType.sans(10.5,
-                    color: Colors.white.withValues(alpha: .55),
-                    weight: FontWeight.w500,
-                    letterSpacing: .5)),
-            const SizedBox(height: 6),
-            Text(MoneyFormatter.magnitude(m),
-                style: AppType.sans(19, weight: FontWeight.w600, color: color, numeric: true)),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label.toUpperCase(),
+                  style: AppType.sans(10.5,
+                      color: Colors.white.withValues(alpha: .55),
+                      weight: FontWeight.w500,
+                      letterSpacing: .5)),
+              const SizedBox(height: 6),
+              Text(MoneyFormatter.magnitude(m),
+                  style: AppType.sans(19, weight: FontWeight.w600, color: color, numeric: true)),
+            ],
+          ),
         ),
       );
 

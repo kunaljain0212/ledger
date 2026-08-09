@@ -468,37 +468,52 @@ class _State extends ConsumerState<FriendDetailScreen> {
         }
         final needAccount = method != SettlementMethod.outside;
         final valid = amountMinor() > 0 && (!needAccount || account != null);
+        // The "This clears" preview grows with the number of unsettled
+        // expenses, so the form scrolls inside a capped height and the action
+        // button stays pinned below it instead of being pushed off-screen.
         return Padding(
           padding: EdgeInsets.only(left: 20, right: 20, top: 20,
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * .8),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(iAmDebtor ? 'Settle up' : 'Record payment received',
                 style: AppType.sans(16, weight: FontWeight.w600)),
             const SizedBox(height: 12),
-            TextField(
-              controller: amountCtrl,
-              autofocus: true,
-              onChanged: (_) => setSheet(() {}),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-              style: AppType.serif(30),
-              decoration: InputDecoration(
-                prefixText: '₹ ',
-                border: const UnderlineInputBorder(),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  TextField(
+                    controller: amountCtrl,
+                    autofocus: true,
+                    onChanged: (_) => setSheet(() {}),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                    style: AppType.serif(30),
+                    decoration: InputDecoration(
+                      prefixText: '₹ ',
+                      border: const UnderlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  for (final m in SettlementMethod.values)
+                    _methodOption(m.label, method == m, () => setSheet(() => method = m)),
+                  if (needAccount)
+                    _sheetBtn(account?.label ?? (iAmDebtor ? 'Choose account to pay from' : 'Choose account received into'),
+                        AppColors.surface, () async {
+                      final a = await pickAccount(ctx, repo,
+                          title: iAmDebtor ? 'Pay from' : 'Received into');
+                      if (a != null) setSheet(() => account = a);
+                    }, outline: true),
+                  const SizedBox(height: 8),
+                  _previewText(me.uid, friendUid, amountMinor(), iAmDebtor, conn),
+                ]),
               ),
             ),
-            const SizedBox(height: 16),
-            for (final m in SettlementMethod.values)
-              _methodOption(m.label, method == m, () => setSheet(() => method = m)),
-            if (needAccount)
-              _sheetBtn(account?.label ?? (iAmDebtor ? 'Choose account to pay from' : 'Choose account received into'),
-                  AppColors.surface, () async {
-                final a = await pickAccount(ctx, repo,
-                    title: iAmDebtor ? 'Pay from' : 'Received into');
-                if (a != null) setSheet(() => account = a);
-              }, outline: true),
-            const SizedBox(height: 8),
-            _previewText(me.uid, friendUid, amountMinor(), iAmDebtor, conn),
             const SizedBox(height: 14),
             BusyButton(
               label: 'Record payment',
@@ -521,7 +536,8 @@ class _State extends ConsumerState<FriendDetailScreen> {
             const SizedBox(height: 6),
             Text('The other person confirms before the balance updates.',
                 style: AppType.sans(11, color: AppColors.textQuaternary)),
-          ]),
+            ]),
+          ),
         );
       }),
     );
@@ -541,16 +557,30 @@ class _State extends ConsumerState<FriendDetailScreen> {
     );
     if (allocs.isEmpty) return const SizedBox.shrink();
     final byId = {for (final e in ledger.expenses) e.id: e.title};
+    // Long histories produce dozens of allocations; the sheet only needs the
+    // headline (how many expenses, how much) plus the first few lines.
+    const maxLines = 3;
+    final shown = allocs.take(maxLines).toList();
+    final hidden = allocs.length - shown.length;
+    final total = allocs.fold(0, (s, a) => s + a.amountMinor);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
           color: AppColors.fill, borderRadius: BorderRadius.circular(12)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('This clears', style: AppType.sans(11, color: AppColors.textSecondary, weight: FontWeight.w600)),
+        Text(
+            'This clears ${MoneyFormatter.magnitude(Money(total))} across '
+            '${allocs.length} expense${allocs.length == 1 ? '' : 's'}',
+            style: AppType.sans(11, color: AppColors.textSecondary, weight: FontWeight.w600)),
         const SizedBox(height: 4),
-        for (final a in allocs)
+        for (final a in shown)
           Text('${a.type == AllocationType.offset ? "Offset" : "Pays"} ${MoneyFormatter.magnitude(Money(a.amountMinor))} of ${byId[a.expenseId] ?? "expense"}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: AppType.sans(12, color: AppColors.textSecondary)),
+        if (hidden > 0)
+          Text('+$hidden more',
+              style: AppType.sans(12, color: AppColors.textTertiary)),
       ]),
     );
   }
