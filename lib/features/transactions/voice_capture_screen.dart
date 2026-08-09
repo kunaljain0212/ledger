@@ -15,6 +15,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
+import '../../domain/models/tag.dart';
 import '../../domain/shared/shared_models.dart';
 import '../../domain/shared/split_math.dart';
 import '../friends/add_shared_expense_screen.dart';
@@ -150,9 +151,10 @@ class _VoiceCaptureScreenState extends ConsumerState<VoiceCaptureScreen> {
           // Land on the saved transaction's detail screen (same one the
           // Activity tab opens) instead of a fleeting snackbar.
           context.pushReplacement('/txn/${txn.id}');
-        case VoiceReview(:final txn):
+        case VoiceReview(:final txn, :final suggestedTagName):
           context.pushReplacement('/add',
-              extra: AddTransactionArgs(template: txn));
+              extra: AddTransactionArgs(
+                  template: txn, suggestedTagName: suggestedTagName));
       }
     } catch (e) {
       if (!mounted) return;
@@ -318,7 +320,11 @@ LedgerTransaction buildVoiceTransaction(
   // Only trust ids that actually exist in the user's current data.
   final ref = _voiceAccountRef(repo, json['subAccountId'] as String?);
   final toRef = _voiceAccountRef(repo, json['toSubAccountId'] as String?);
-  final tagId = repo.tagById(json['tagId'] as String?)?.id;
+  // A parse that lands on the "Uncategorized" placeholder counts as untagged:
+  // it must go to review (see [isAutoCreatable]) where the suggested category
+  // is one tap away.
+  final tag = repo.tagById(json['tagId'] as String?);
+  final tagId = (tag == null || tag.isProtected) ? null : tag.id;
 
   final isDestinationKind =
       kind == TransactionKind.income || kind == TransactionKind.refund;
@@ -398,8 +404,30 @@ class VoiceAutoCreate extends VoiceOutcome {
 }
 
 class VoiceReview extends VoiceOutcome {
-  const VoiceReview(this.txn);
+  const VoiceReview(this.txn, {this.suggestedTagName});
   final LedgerTransaction txn;
+
+  /// A category the model proposed because none of the user's tags fit. The
+  /// review screen offers it as a one-tap create; nothing is written until the
+  /// user saves.
+  final String? suggestedTagName;
+}
+
+/// The new-category name the parse proposed, or null when it resolved a real
+/// tag, proposed nothing usable, or named a tag the user already has (matched
+/// case-insensitively, so a suggestion never duplicates an existing category).
+/// Pure — unit-tested.
+String? voiceSuggestedTagName(
+    Map<String, dynamic> json, LedgerRepository repo) {
+  // "Uncategorized" is a placeholder, not a category: a parse that lands there
+  // is exactly the case a suggestion is for.
+  final resolved = repo.tagById(json['tagId'] as String?);
+  if (resolved != null && !resolved.isProtected) return null;
+  final name = (json['suggestedTagName'] as String?)?.trim();
+  if (name == null || name.isEmpty) return null;
+  final lower = name.toLowerCase();
+  if (repo.tags.any((t) => t.name.trim().toLowerCase() == lower)) return null;
+  return name;
 }
 
 /// Sends [transcript] to `parseVoiceTransaction` and classifies the result:
@@ -413,8 +441,12 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
   final res = await callable.call<Map<String, dynamic>>({
     'transcript': transcript,
     'accounts': voiceAccountsPayload(repo),
+    // The seeded "Uncategorized" tag is deliberately withheld: it is a
+    // placeholder, not a category, and offering it lets the model file
+    // anything it can't place under it instead of proposing a real one.
     'tags': [
-      for (final t in repo.tags) {'id': t.id, 'name': t.name},
+      for (final t in repo.tags)
+        if (!t.isProtected) {'id': t.id, 'name': t.name},
     ],
     'connections': connPayload,
   });
@@ -485,6 +517,7 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
         // account lands in destination, so fall back to it.
         payFrom: txn.source ?? txn.destination,
         tagId: txn.tagId,
+        suggestedTagName: voiceSuggestedTagName(json, repo),
         payerShareMinor: (json['payerShareMinor'] as num?)?.toInt().abs(),
         friendShareMinor: (json['friendShareMinor'] as num?)?.toInt().abs(),
         payerWeight: hasRatio ? (ratio[0] as num?)?.toInt() : null,
@@ -493,9 +526,11 @@ Future<VoiceOutcome> runVoiceParse(WidgetRef ref, String transcript) async {
     );
   }
   final confidence = (json['confidence'] as num?)?.toDouble() ?? 0;
+  // A suggested category means tagId is null, so `isAutoCreatable` already
+  // routes this to review — creating a tag is the user's call, never ours.
   return isAutoCreatable(txn, confidence)
       ? VoiceAutoCreate(txn)
-      : VoiceReview(txn);
+      : VoiceReview(txn, suggestedTagName: voiceSuggestedTagName(json, repo));
 }
 
 /// Writes an auto-split shared expense and returns it, or null when no shared

@@ -16,7 +16,10 @@ LedgerRepository _repo() => InMemoryLedgerRepository(
           SubAccount(id: 's_sav', accountId: 'a_hdfc', name: 'Savings'),
           SubAccount(id: 's_curr', accountId: 'a_hdfc', name: 'Current'),
         ],
-        tags: const [Tag(id: 't_transport', name: 'Transport')],
+        tags: const [
+          Tag(id: 't_transport', name: 'Transport'),
+          Tag(id: 't_uncat', name: 'Uncategorized', isDefault: true),
+        ],
       ),
     );
 
@@ -133,7 +136,7 @@ void main() {
           'kind': kind,
           'amountMinor': amount,
           'subAccountId': sub,
-          if (tag != null) 'tagId': tag,
+          'tagId': ?tag,
           'title': 'x',
           'confidence': 0.9,
         }, _repo());
@@ -177,6 +180,49 @@ void main() {
         'confidence': 0.95,
       }, _repo());
       expect(isAutoCreatable(txn, 0.95), isTrue);
+    });
+  });
+
+  group('suggested tag', () {
+    Map<String, dynamic> parse({String? tagId, String? suggestion}) => {
+          'kind': 'expense',
+          'amountMinor': 12000,
+          'tagId': tagId,
+          'suggestedTagName': suggestion,
+          'subAccountId': 's_sav',
+          'title': 'Vet visit',
+          'confidence': 0.95,
+        };
+
+    test('carries a new category when nothing matched', () {
+      expect(voiceSuggestedTagName(parse(suggestion: 'Pet Care'), _repo()),
+          'Pet Care');
+    });
+
+    test('a resolved tag wins over any suggestion', () {
+      expect(
+          voiceSuggestedTagName(
+              parse(tagId: 't_transport', suggestion: 'Pet Care'), _repo()),
+          isNull);
+    });
+
+    test('the Uncategorized placeholder still yields a suggestion', () {
+      final json = parse(tagId: 't_uncat', suggestion: 'Pet Care');
+      expect(voiceSuggestedTagName(json, _repo()), 'Pet Care');
+      // …and the draft is untagged, so it can never auto-save.
+      final txn = buildVoiceTransaction(json, _repo());
+      expect(txn.tagId, isNull);
+      expect(isAutoCreatable(txn, 0.99), isFalse);
+    });
+
+    test('never proposes a category the user already has', () {
+      expect(voiceSuggestedTagName(parse(suggestion: 'transport '), _repo()),
+          isNull);
+    });
+
+    test('blank or absent suggestions are dropped', () {
+      expect(voiceSuggestedTagName(parse(suggestion: '  '), _repo()), isNull);
+      expect(voiceSuggestedTagName(parse(), _repo()), isNull);
     });
   });
 }

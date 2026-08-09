@@ -25,9 +25,15 @@ import '../friends/add_shared_expense_screen.dart';
 /// - [template]: prefill the fields but save as a NEW transaction (Duplicate).
 /// Both null → a blank new-transaction flow.
 class AddTransactionArgs {
-  const AddTransactionArgs({this.edit, this.template, this.initialKind});
+  const AddTransactionArgs(
+      {this.edit, this.template, this.initialKind, this.suggestedTagName});
   final LedgerTransaction? edit;
   final LedgerTransaction? template;
+
+  /// A category the voice parse proposed because none of the user's tags fit.
+  /// Shown on the Tag row as a pending suggestion and created only if the user
+  /// saves with it still selected.
+  final String? suggestedTagName;
 
   /// Preselects the entry kind for a blank flow (from Home quick actions). One
   /// of expense/income/transfer; ignored when [edit] or [template] is set.
@@ -64,6 +70,10 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   String? _sourceSubId;
   String? _destSubId;
   String? _tagId;
+
+  /// A model-proposed category, pending until Save creates it. Cleared the
+  /// moment the user picks a real tag instead.
+  String? _suggestedTag;
   DateTime _date = DateTime.now();
   bool _saving = false;
 
@@ -83,6 +93,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   void initState() {
     super.initState();
     // Prefill from an edited or duplicated transaction.
+    _suggestedTag = widget.args?.suggestedTagName;
     final seed = widget.args?.edit ?? widget.args?.template;
     if (seed != null) {
       _seeded = true;
@@ -271,7 +282,22 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       createNoun: 'tag',
       onCreate: (name) => _createTag(name),
     );
-    if (picked != null) setState(() => _tagId = picked);
+    // Picking (or creating) a tag by hand supersedes the suggestion — without
+    // this, saving would still create the proposed category behind their back.
+    if (picked != null) {
+      setState(() {
+        _tagId = picked;
+        _suggestedTag = null;
+      });
+    }
+  }
+
+  /// The pending suggestion, or null once it has been superseded by a real tag
+  /// or already exists (a tag created meanwhile with the same name wins).
+  String? get _pendingSuggestion {
+    final name = _suggestedTag?.trim();
+    if (name == null || name.isEmpty || _isTransfer) return null;
+    return name;
   }
 
   /// Creates a tag inline from the picker and returns its new id.
@@ -357,6 +383,18 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       return;
     }
 
+    // Approving the suggestion IS saving with it still on the row: create the
+    // category first so the transaction is filed under a real tag. If the tag
+    // write fails, save the transaction untagged rather than losing the entry.
+    var tagId = _tagId;
+    final suggestion = _pendingSuggestion;
+    if (tagId == null && suggestion != null) {
+      final existing = repo.tags
+          .where((t) => t.name.trim().toLowerCase() == suggestion.toLowerCase())
+          .firstOrNull;
+      tagId = existing?.id ?? await _createTag(suggestion);
+    }
+
     final title = _titleCtrl.text.trim();
     final description = _descCtrl.text.trim();
     final txn = LedgerTransaction(
@@ -368,7 +406,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       description: description.isEmpty ? null : description,
       source: source,
       destination: dest,
-      tagId: _isTransfer ? null : _tagId,
+      tagId: _isTransfer ? null : tagId,
       recurringRuleId: _editing?.recurringRuleId,
       statementId: _editing?.statementId,
       // Preserve shared-expense linkage: the detail screen blocks editing these
@@ -389,7 +427,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       }
       if (mounted) {
         final verb = _isEditing ? 'updated' : 'saved';
-        _snack('${_type.label} $verb · ${MoneyFormatter.magnitude(txn.amount)}');
+        final created = tagId != null && _tagId == null && suggestion != null
+            ? ' · new tag $suggestion'
+            : '';
+        _snack(
+            '${_type.label} $verb · ${MoneyFormatter.magnitude(txn.amount)}$created');
         widget.onClose?.call();
       }
     } catch (e) {
@@ -631,9 +673,12 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                       ),
                     if (!_isTransfer)
                       _TagRow(
-                        label: _tagId == null
-                            ? 'Uncategorized'
-                            : (repo.tagById(_tagId)?.name ?? 'Uncategorized'),
+                        label: _tagId != null
+                            ? (repo.tagById(_tagId)?.name ?? 'Uncategorized')
+                            : (_pendingSuggestion ?? 'Uncategorized'),
+                        // A suggested category is not a tag yet: mark it, and
+                        // say so, so Save is a deliberate approval.
+                        suggested: _tagId == null && _pendingSuggestion != null,
                         onTap: () => _pickTag(repo),
                       ),
                     _NavRow(label: 'Date', value: _dateLabel(), onTap: _pickDate),
@@ -758,9 +803,13 @@ class _NavRow extends StatelessWidget {
 }
 
 class _TagRow extends StatelessWidget {
-  const _TagRow({required this.label, required this.onTap});
+  const _TagRow({required this.label, required this.onTap, this.suggested = false});
   final String label;
   final VoidCallback onTap;
+
+  /// The label is a category the parse proposed, not an existing tag: it is
+  /// shown as a "+ Name" chip with a note, and created on save.
+  final bool suggested;
 
   @override
   Widget build(BuildContext context) {
@@ -772,14 +821,29 @@ class _TagRow extends StatelessWidget {
         child: Row(children: [
           SizedBox(width: 64, child: Text('Tag', style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
           Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                    color: AppColors.greenTintBg, borderRadius: BorderRadius.circular(8)),
-                child: Text(label, style: AppType.sans(12, weight: FontWeight.w500, color: AppColors.green)),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                        color: suggested ? AppColors.amberTintBg : AppColors.greenTintBg,
+                        borderRadius: BorderRadius.circular(8)),
+                    child: Text(suggested ? '+ $label' : label,
+                        style: AppType.sans(12,
+                            weight: FontWeight.w500,
+                            color: suggested ? AppColors.amberText : AppColors.green)),
+                  ),
+                ),
+                if (suggested) ...[
+                  const SizedBox(height: 3),
+                  Text('Suggested category · created when you save',
+                      style: AppType.sans(10.5, color: AppColors.textTertiary)),
+                ],
+              ],
             ),
           ),
           const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC6C9BE)),

@@ -37,6 +37,7 @@ class SharedExpensePrefill {
     this.method,
     this.payFrom,
     this.tagId,
+    this.suggestedTagName,
     this.payerShareMinor,
     this.friendShareMinor,
     this.payerWeight,
@@ -49,6 +50,10 @@ class SharedExpensePrefill {
   final SplitMethod? method;
   final AccountRef? payFrom;
   final String? tagId;
+
+  /// A category the voice parse proposed because none of the user's tags fit;
+  /// created only if the user saves with it still on the Tag row.
+  final String? suggestedTagName;
 
   /// Exact-split shares in paise (for [SplitMethod.exact]).
   final int? payerShareMinor;
@@ -117,6 +122,9 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
   bool _payerIncluded = true;
   AccountRef? _account;
   String? _tagId;
+
+  /// Model-proposed category, pending until Save creates it.
+  String? _suggestedTag;
   DateTime _date = DateTime.now();
   bool _saving = false;
   bool _editingHydrated = false;
@@ -138,6 +146,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       if (p.method != null) _method = p.method!;
       if (p.payFrom != null) _account = p.payFrom;
       _tagId = p.tagId ?? p.replaces?.tagId;
+      _suggestedTag = p.suggestedTagName;
       // Exact/ratio splits: prefill the per-person amounts / weights so a
       // spoken "I paid 600, Ketan 400" or "split 2:1" lands ready to save.
       if (p.payerShareMinor != null) _exactMe.text = _majorText(p.payerShareMinor!);
@@ -419,9 +428,11 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
             _tapRow('Date', _dateLabel(), onTap: _pickDate),
             _tapRow(
               'Tag',
-              _tagId == null
-                  ? 'Uncategorized'
-                  : (repo.tagById(_tagId)?.name ?? 'Uncategorized'),
+              _tagId != null
+                  ? (repo.tagById(_tagId)?.name ?? 'Uncategorized')
+                  : (_suggestedTag == null
+                      ? 'Uncategorized'
+                      : '+ $_suggestedTag · created on save'),
               onTap: () => _pickTag(repo),
             ),
             _tapRow('With', friendName, muted: true),
@@ -779,8 +790,13 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       createNoun: 'tag',
       onCreate: _createTag,
     );
+    // A hand-picked tag supersedes the suggestion, so saving can't create a
+    // category the user just declined.
     if (picked != null && mounted) {
-      setState(() => _tagId = picked.isEmpty ? null : picked);
+      setState(() {
+        _tagId = picked.isEmpty ? null : picked;
+        _suggestedTag = null;
+      });
     }
   }
 
@@ -799,6 +815,16 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
+      // Saving with the suggestion still shown is the approval to create it.
+      var tagId = _tagId;
+      final suggestion = _suggestedTag?.trim();
+      if (tagId == null && suggestion != null && suggestion.isNotEmpty) {
+        final repo = ref.read(ledgerRepositoryProvider);
+        final existing = repo.tags
+            .where((t) => t.name.trim().toLowerCase() == suggestion.toLowerCase())
+            .firstOrNull;
+        tagId = existing?.id ?? await _createTag(suggestion);
+      }
       final shares = [
         for (final e in result.shares.entries)
           ParticipantShare(
@@ -828,7 +854,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
               method: _method,
               shares: shares,
               payerAccount: _account!,
-              tagId: _tagId,
+              tagId: tagId,
             );
       } else {
         await ref
@@ -842,7 +868,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
               method: _method,
               shares: shares,
               payerAccount: _account!,
-              tagId: _tagId,
+              tagId: tagId,
             );
       }
       // Convert-to-split: remove the original personal expense only now that

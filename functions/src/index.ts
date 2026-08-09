@@ -348,6 +348,11 @@ export const parseVoiceTransaction = onCall(
                   description:
                     "id of the best-matching tag from the provided list, or null if none clearly fits",
                 },
+                suggestedTagName: {
+                  type: ["string", "null"],
+                  description:
+                    "ONLY when tagId is null: a short new category name (1-3 words, Title Case) this transaction should be filed under, e.g. 'Travel', 'Pet Care'. Null whenever tagId is set.",
+                },
                 subAccountId: {
                   type: ["string", "null"],
                   description:
@@ -426,7 +431,8 @@ export const parseVoiceTransaction = onCall(
             "- Salary & Income: salary, paycheck, bonus, freelance/consulting income\n" +
             "- Investments: mutual fund, SIP, stocks, ETF, FD, RD (an 'investment'-type account does NOT force this tag)\n" +
             "- Dharam: temple/religious donation, puja, pandit (never infer from a name)\n" +
-            "Merchant follows purpose: 'groceries from Amazon' -> Groceries; 'headphones from Amazon' -> Shopping. Prefer a more specific custom tag when it clearly fits. If nothing fits, tagId=null — don't force one.\n\n" +
+            "Merchant follows purpose: 'groceries from Amazon' -> Groceries; 'headphones from Amazon' -> Shopping. Prefer a more specific custom tag when it clearly fits. If nothing fits, tagId=null — don't force one.\n" +
+            "NEW TAG: when tagId is null because no existing tag fits, set suggestedTagName to the category this SHOULD be filed under — a durable, reusable spending category, 1-3 words, Title Case ('Travel', 'Pet Care', 'Education'). Never the merchant, the friend, the account or the item itself ('Zomato', 'Rohan', 'Blue Shirt' are wrong). Never a name already present in Tags. Set it to null whenever tagId is set, or when the sentence is too vague to categorise at all.\n\n" +
             "KIND: expense by default; income (salary/received), transfer (move between own accounts), refund. A card payment is an expense, not a transfer. TRANSFER: subAccountId=source (from), toSubAccountId=destination (to); both must be real, distinct accounts.\n\n" +
             "AMOUNT: amountMinor = positive paise (₹120 -> 12000). For a split it's the TOTAL amount, not the user's share. Never negative, never invented.\n\n" +
             "SPLIT: isSplit=true when the cost is shared with, or owed by, a friend: 'split with X', 'share with X', 'between me and X', 'X owes me', 'owed by X', 'I paid for X', 'on X's behalf'. connectionId=matching friend (null if ambiguous). 'dinner with Ketan' or 'gift for Ketan' are NOT splits.\n" +
@@ -477,6 +483,36 @@ export const parseVoiceTransaction = onCall(
       "toSubAccountId",
       accounts.some((a: any) => a.subAccountId === parsed.toSubAccountId),
     );
+
+    // Suggested-tag hygiene. A suggestion is only ever an offer to CREATE a
+    // category, so: it never coexists with a resolved tagId; if the model
+    // "suggested" a name the user already has (including the seeded
+    // Uncategorized), resolve it to that tag instead of proposing a duplicate;
+    // and anything unusable as a category name is dropped rather than shown.
+    {
+      const raw = parsed.suggestedTagName;
+      const name =
+        typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
+      const existing = tags.find(
+        (t: any) =>
+          typeof t?.name === "string" &&
+          t.name.trim().toLowerCase() === name.toLowerCase(),
+      );
+      // Transfers carry no tag by design, so they never suggest one.
+      if (
+        !name ||
+        name.length > 24 ||
+        parsed.tagId != null ||
+        parsed.kind === "transfer"
+      ) {
+        parsed.suggestedTagName = null;
+      } else if (existing) {
+        parsed.tagId = existing.id;
+        parsed.suggestedTagName = null;
+      } else {
+        parsed.suggestedTagName = name;
+      }
+    }
 
     // Transfer invariant: a destination only makes sense for a transfer, and it
     // must differ from the source.
