@@ -18,7 +18,7 @@ LedgerRepository _repo() => InMemoryLedgerRepository(
         ],
         tags: const [
           Tag(id: 't_transport', name: 'Transport'),
-          Tag(id: 't_uncat', name: 'Uncategorized', isDefault: true),
+          Tag(id: 'default_uncategorized', name: 'Misc', isDefault: true),
         ],
       ),
     );
@@ -207,7 +207,8 @@ void main() {
     });
 
     test('the Uncategorized placeholder still yields a suggestion', () {
-      final json = parse(tagId: 't_uncat', suggestion: 'Pet Care');
+      // Matched by its seeded id, so a renamed placeholder still counts.
+      final json = parse(tagId: 'default_uncategorized', suggestion: 'Pet Care');
       expect(voiceSuggestedTagName(json, _repo()), 'Pet Care');
       // …and the draft is untagged, so it can never auto-save.
       final txn = buildVoiceTransaction(json, _repo());

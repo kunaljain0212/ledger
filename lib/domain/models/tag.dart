@@ -83,5 +83,10 @@ class Tag {
 
 /// Keeps the "Uncategorized" default tag undeletable.
 extension TagRules on Tag {
-  bool get isProtected => name == 'Uncategorized';
+  /// Matched by seeded id as well as name, so a renamed placeholder stays a
+  /// placeholder — undeletable here, and still withheld from the voice parse's
+  /// tag list (where offering it would let a parse land on it instead of
+  /// proposing a real category).
+  bool get isProtected =>
+      name == 'Uncategorized' || id == 'default_uncategorized';
 }
