@@ -277,8 +277,25 @@ class _State extends ConsumerState<FriendDetailScreen> {
         : '$friendName paid ${MoneyFormatter.magnitude(Money(e.totalMinor, currency: e.currency))}';
     final myShareMoney = Money(myShare?.amountMinor ?? 0, currency: e.currency);
 
+    // Tapping opens the expense's own ledger entry — the same detail screen the
+    // Activity tab opens, which carries the amount, account, balance effect,
+    // private category and every action (edit / cancel / dispute). The old
+    // action sheet remains only as a fallback for the moment between a friend
+    // creating an expense and this device reconciling its share row.
+    final ledgerId = iCreated
+        ? 't_se_${e.id}'
+        : 't_se_share_${e.id}_${me.uid}';
+    final hasLedgerRow = ref
+        .watch(ledgerRepositoryProvider)
+        .transactions
+        .any((t) => t.id == ledgerId);
+
     return InkWell(
-      onTap: cancelled ? null : () => _openExpenseSheet(context, e, me),
+      onTap: cancelled
+          ? null
+          : () => hasLedgerRow
+              ? context.push('/txn/$ledgerId')
+              : _openExpenseSheet(context, e, me),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(children: [

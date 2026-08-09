@@ -831,7 +831,7 @@ class _ComingUp extends StatelessWidget {
   }
 }
 
-class _Recent extends StatelessWidget {
+class _Recent extends ConsumerWidget {
   const _Recent(
       {required this.repo,
       required this.hidden,
@@ -843,7 +843,8 @@ class _Recent extends StatelessWidget {
   final VoidCallback? onHistory;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final payerNames = ref.watch(sharedPayerNamesProvider);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -857,7 +858,7 @@ class _Recent extends StatelessWidget {
                 transactions[i],
                 hidden: hidden,
                 onTap: () => context.push('/txn/${transactions[i].id}'),
-                flag: _flagFor(transactions[i]),
+                flag: transactionFlag(transactions[i], payerNames: payerNames),
                 meta: transactionMeta(
                     transactions[i], repo.tagById(transactions[i].tagId)?.name),
                 divider: i < transactions.length - 1,
@@ -868,15 +869,6 @@ class _Recent extends StatelessWidget {
     );
   }
 
-  String? _flagFor(LedgerTransaction transaction) {
-    if (transaction.kind == TransactionKind.refund) return 'Refund';
-    if (transaction.kind == TransactionKind.adjustment) return 'Not income';
-    if (transaction.sharedExpenseId != null &&
-        transaction.kind == TransactionKind.expense) {
-      return 'Shared';
-    }
-    return null;
-  }
 }
 
 /// Compact Home summary of shared balances (PRD §13). Pulls the shared ledger;

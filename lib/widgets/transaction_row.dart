@@ -31,14 +31,36 @@ class KindStyle {
       };
 }
 
-/// Row subtitle: `tag-or-kind · account`. A shared expense shows "Shared"
-/// in place of the account (the participant's own share has no account at all).
+/// Row subtitle: `tag-or-kind · account`. The payer's own split entry carries a
+/// real account and shows it like any other expense; a participant's share
+/// entry has no account by design (no cash moved) and shows "Shared" instead.
 String transactionMeta(LedgerTransaction t, String? tagName) {
   final head = tagName ?? t.kind.label;
-  final tail = t.sharedExpenseId != null && t.kind == TransactionKind.expense
-      ? 'Shared'
-      : (t.source?.label ?? t.destination?.label);
+  final account = t.source?.label ?? t.destination?.label;
+  final tail = account ??
+      (t.sharedExpenseId != null && t.kind == TransactionKind.expense
+          ? 'Shared'
+          : null);
   return (tail == null || tail.isEmpty) ? head : '$head · $tail';
+}
+
+/// Chip shown next to a row title: refund/adjustment markers, or for a split,
+/// who paid it — 'You paid' or the friend's first name, falling back to
+/// "Shared" until the shared ledger has loaded. [payerNames] maps a
+/// shared-expense id to a display name (see `sharedPayerNamesProvider`).
+///
+/// Settlement rows also carry a `sharedExpenseId`, but it is a *settlement* id,
+/// so the expense-kind guard here is load-bearing — never widen it.
+String? transactionFlag(LedgerTransaction t,
+    {Map<String, String> payerNames = const {}}) {
+  if (t.kind == TransactionKind.refund) return 'Refund';
+  if (t.kind == TransactionKind.adjustment) return 'Not income';
+  if (t.sharedExpenseId == null || t.kind != TransactionKind.expense) {
+    return null;
+  }
+  final name = payerNames[t.sharedExpenseId];
+  if (name == null || name.isEmpty) return 'Shared';
+  return name == 'You' ? 'You paid' : name.split(' ').first;
 }
 
 /// A single transaction row: kind glyph, title (+ optional flag), meta, amount.
@@ -124,7 +146,9 @@ class _FlagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final soft = label == 'Refund' || label == 'Not income' || label == 'Shared';
+    // Refund/adjustment markers stay amber; split payer chips are neutral so a
+    // list full of shared rows doesn't read as a list full of warnings.
+    final soft = label == 'Refund' || label == 'Not income';
     return StatusChip(
       label,
       bg: soft ? AppColors.amberTintBg : AppColors.fill,

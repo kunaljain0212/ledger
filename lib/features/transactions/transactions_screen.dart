@@ -14,10 +14,12 @@ import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
+import '../../domain/shared/shared_models.dart';
 import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
+import 'add_transaction_screen.dart';
 
 /// A filter handoff used when another dashboard opens the Activity tab.
 /// A null tag id represents uncategorized transactions.
@@ -327,6 +329,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   Widget build(BuildContext context) {
     final repo = ref.watch(ledgerRepositoryProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
+    final payerNames = ref.watch(sharedPayerNamesProvider);
     final all = [
       for (final t in repo.transactions)
         if (_matchesKind(t) &&
@@ -474,14 +477,20 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                   padding: EdgeInsets.zero,
                   child: Column(children: [
                     for (var i = 0; i < entry.value.length; i++)
-                      TransactionRow(
-                        entry.value[i],
-                        hidden: hidden,
-                        flag: _flagFor(entry.value[i]),
-                        onTap: () => context.push('/txn/${entry.value[i].id}'),
-                        meta: transactionMeta(
-                            entry.value[i], repo.tagById(entry.value[i].tagId)?.name),
-                        divider: i < entry.value.length - 1,
+                      _SwipeActions(
+                        txn: entry.value[i],
+                        onDuplicate: () => _duplicate(entry.value[i]),
+                        onDestructive: _destructiveActionFor(entry.value[i]),
+                        child: TransactionRow(
+                          entry.value[i],
+                          hidden: hidden,
+                          flag: transactionFlag(entry.value[i],
+                              payerNames: payerNames),
+                          onTap: () => context.push('/txn/${entry.value[i].id}'),
+                          meta: transactionMeta(
+                              entry.value[i], repo.tagById(entry.value[i].tagId)?.name),
+                          divider: i < entry.value.length - 1,
+                        ),
                       ),
                   ]),
                 ),
@@ -496,14 +505,179 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     );
   }
 
-  String? _flagFor(LedgerTransaction t) {
-    if (t.kind == TransactionKind.refund) return 'Refund';
-    if (t.kind == TransactionKind.adjustment) return 'Not income';
+  /// Swipe-right: reopen the Add screen prefilled from this row, saved as a new
+  /// transaction (the same "Duplicate" the detail screen offers).
+  void _duplicate(LedgerTransaction t) =>
+      context.push('/add', extra: AddTransactionArgs(template: t));
+
+  /// Swipe-left action for [t], or null when nothing destructive is allowed.
+  ///
+  /// Statement-linked rows are frozen (deleting one would break the statement's
+  /// totals). A split the user paid for is cancelled through the shared
+  /// document, never deleted, or its `sharedExpenses` doc is orphaned. A
+  /// participant's own share row is not deletable at all: the next shared pull
+  /// recreates it (see `SharedWriter.reconcileMyShares`), so a delete here
+  /// would silently come back.
+  _SwipeAction? _destructiveActionFor(LedgerTransaction t) {
+    if (t.statementId != null) return null;
     if (t.sharedExpenseId != null && t.kind == TransactionKind.expense) {
-      return 'Shared';
+      final me = ref.read(sharedUserProvider);
+      final ledger = ref.read(sharedLedgerProvider).valueOrNull;
+      final expense = ledger?.expenses
+          .where((e) => e.id == t.sharedExpenseId)
+          .firstOrNull;
+      if (expense == null ||
+          me == null ||
+          expense.creatorId != me.uid ||
+          !expense.isActive) {
+        return null;
+      }
+      return _SwipeAction(
+        label: 'Cancel split',
+        run: () => _cancelSplit(t, expense),
+      );
     }
-    return null;
+    return _SwipeAction(label: 'Delete', run: () => _delete(t));
   }
+
+  Future<void> _delete(LedgerTransaction t) async {
+    final repo = ref.read(ledgerRepositoryProvider);
+    final account = t.source?.label ?? t.destination?.label;
+    final tagName = repo.tagById(t.tagId)?.name;
+    final ok = await showLedgerConfirm(
+      context,
+      title: 'Delete this transaction?',
+      body: '${account == null ? 'This' : 'This reverses its effect on $account exactly once and'} '
+          '${tagName == null ? 'updates' : 'changes the $tagName total and updates'} spending analytics.',
+      confirmLabel: 'Delete',
+    );
+    if (!ok || !mounted) return;
+    final writer = ref.read(transactionWriterProvider);
+    if (writer == null) {
+      _snack("Not signed in — can't delete.");
+      return;
+    }
+    try {
+      await writer.delete(t);
+    } catch (_) {
+      _snack("Couldn't delete — nothing changed.");
+    }
+  }
+
+  Future<void> _cancelSplit(LedgerTransaction t, SharedExpense expense) async {
+    final ok = await showLedgerConfirm(
+      context,
+      title: 'Cancel this split?',
+      body: 'This reverses the ${t.source?.label ?? 'account'} payment, removes it '
+          'from your spending, and updates your balance. Both of you keep it in '
+          'history, struck through.',
+      confirmLabel: 'Cancel split',
+      keepLabel: 'Keep it',
+    );
+    if (!ok || !mounted) return;
+    final writer = ref.read(sharedWriterProvider);
+    if (writer == null) return;
+    try {
+      await writer.cancelSharedExpense(expense);
+      await refreshSharedLedger(ref);
+    } catch (_) {
+      _snack("Couldn't cancel — nothing changed.");
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: AppType.sans(13, color: AppColors.textOnInk)),
+        backgroundColor: AppColors.inkCard,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+}
+
+/// A destructive swipe action: what the background reads, and what running it
+/// does (each already confirms for itself).
+class _SwipeAction {
+  const _SwipeAction({required this.label, required this.run});
+  final String label;
+  final Future<void> Function() run;
+}
+
+/// Swipe shortcuts on a transaction row: right for Duplicate, left for the
+/// destructive action ([onDestructive], omitted when the row is locked).
+///
+/// `confirmDismiss` always returns false — the row is never removed from the
+/// tree by the gesture. The Firestore stream is the single source of truth for
+/// what the list shows, so a deleted row disappears when the write lands and a
+/// cancelled or failed action simply springs back.
+class _SwipeActions extends StatelessWidget {
+  const _SwipeActions({
+    required this.txn,
+    required this.child,
+    required this.onDuplicate,
+    required this.onDestructive,
+  });
+  final LedgerTransaction txn;
+  final Widget child;
+  final VoidCallback onDuplicate;
+  final _SwipeAction? onDestructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final destructive = onDestructive;
+    return Dismissible(
+      key: ValueKey(txn.id),
+      direction: destructive == null
+          ? DismissDirection.startToEnd
+          : DismissDirection.horizontal,
+      background: _background(
+        alignment: Alignment.centerLeft,
+        color: AppColors.fillStrong,
+        fg: AppColors.neutralFg,
+        icon: Icons.copy_all_outlined,
+        label: 'Duplicate',
+      ),
+      secondaryBackground: destructive == null
+          ? const SizedBox.shrink()
+          : _background(
+              alignment: Alignment.centerRight,
+              color: AppColors.terracottaTintBg,
+              fg: AppColors.terracotta,
+              icon: Icons.delete_outline,
+              label: destructive.label,
+            ),
+      confirmDismiss: (direction) async {
+        if (direction == DismissDirection.startToEnd) {
+          onDuplicate();
+        } else if (destructive != null) {
+          await destructive.run();
+        }
+        return false;
+      },
+      child: child,
+    );
+  }
+
+  Widget _background({
+    required Alignment alignment,
+    required Color color,
+    required Color fg,
+    required IconData icon,
+    required String label,
+  }) =>
+      Container(
+        color: color,
+        alignment: alignment,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 16, color: fg),
+          const SizedBox(width: 6),
+          Text(label,
+              style: AppType.sans(12.5, weight: FontWeight.w600, color: fg)),
+        ]),
+      );
 }
 
 class _SummaryBar extends StatelessWidget {

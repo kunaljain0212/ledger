@@ -83,6 +83,14 @@ class TransactionDetailScreen extends ConsumerWidget {
         sharedExpense.creatorId == me?.uid &&
         sharedExpense.isActive;
     final canEdit = !locked || canEditShared;
+    // My own share of someone else's split — the only part of a shared expense
+    // a non-creator may act on (dispute / withdraw).
+    final myShare =
+        (sharedExpense != null && me != null && sharedExpense.creatorId != me.uid
+                && sharedExpense.isActive)
+            ? sharedExpense.shareFor(me.uid)
+            : null;
+    final myShareDisputed = myShare?.state == ShareState.disputed;
     // Who the split is with, for the cancel confirmation copy.
     var splitWith = 'your friend';
     if (sharedExpense != null && me != null) {
@@ -284,17 +292,74 @@ class TransactionDetailScreen extends ConsumerWidget {
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        Expanded(
-                          child: _MiniAction(
-                            label: 'Duplicate',
-                            bg: AppColors.fill,
-                            fg: AppColors.neutralFg,
-                            onTap: () => context.push(
-                              '/add',
-                              extra: AddTransactionArgs(template: txn),
+                        // Duplicating a split would produce a plain expense
+                        // detached from its shared document (and, for a
+                        // participant's share row, one with no account at all),
+                        // so it is offered on ordinary transactions only.
+                        if (!shared)
+                          Expanded(
+                            child: _MiniAction(
+                              label: 'Duplicate',
+                              bg: AppColors.fill,
+                              fg: AppColors.neutralFg,
+                              onTap: () => context.push(
+                                '/add',
+                                extra: AddTransactionArgs(template: txn),
+                              ),
                             ),
                           ),
-                        ),
+                        // A participant can't edit or cancel someone else's
+                        // split, but they can flag their own share — the action
+                        // that used to live only in the Friends bottom sheet.
+                        if (myShare != null)
+                          Expanded(
+                            child: BusyButton(
+                              label: myShareDisputed
+                                  ? 'Withdraw dispute'
+                                  : 'Dispute share',
+                              height: 38,
+                              fontSize: 12.5,
+                              color: myShareDisputed
+                                  ? AppColors.greenTintBg
+                                  : AppColors.amberTintBg,
+                              foreground: myShareDisputed
+                                  ? AppColors.green
+                                  : AppColors.amberText,
+                              onTap: () async {
+                                if (!myShareDisputed) {
+                                  final ok = await showLedgerConfirm(
+                                    context,
+                                    title: 'Dispute your share?',
+                                    body:
+                                        'Your share is removed from the balance with $splitWith '
+                                        'and from your spending until it is resolved.',
+                                    confirmLabel: 'Dispute',
+                                    keepLabel: 'Keep it',
+                                  );
+                                  if (!ok) return;
+                                }
+                                final writer = ref.read(sharedWriterProvider);
+                                if (writer == null) return;
+                                try {
+                                  await writer.setShareDispute(
+                                    sharedExpense!,
+                                    disputed: !myShareDisputed,
+                                  );
+                                  await refreshSharedLedger(ref);
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          "Couldn't update — nothing changed.",
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                            ),
+                          ),
                         // A split expense can't be deleted like a plain
                         // transaction (it has a shared document behind it), but
                         // the payer can cancel it right here — no detour through

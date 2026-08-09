@@ -138,3 +138,24 @@ final sharedLedgerProvider =
   }
   return ledger;
 });
+
+/// Who paid each shared expense, keyed by shared-expense id: `'You'` when the
+/// signed-in user created it, otherwise the friend's display name. Used by the
+/// transaction lists to say *whose* split a row is without opening it.
+///
+/// Empty while the shared ledger is still loading (or the user has no Friends
+/// identity) — callers fall back to the neutral "Shared" label rather than
+/// flashing a name that might change.
+final sharedPayerNamesProvider = Provider.autoDispose<Map<String, String>>((ref) {
+  final me = ref.watch(sharedUserProvider);
+  final ledger = ref.watch(sharedLedgerProvider).valueOrNull;
+  if (me == null || ledger == null) return const {};
+  final byConnection = {for (final c in ledger.connections) c.id: c};
+  return {
+    for (final e in ledger.expenses)
+      e.id: e.creatorId == me.uid
+          ? 'You'
+          // The creator is the payer (see SharedWriter.createSharedExpense).
+          : (byConnection[e.connectionId]?.displayName(e.creatorId) ?? 'Friend'),
+  };
+});
