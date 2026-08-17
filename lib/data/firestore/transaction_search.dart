@@ -131,16 +131,53 @@ class TxnCriteria {
 }
 
 /// One page of server-ranked results.
+/// The Activity header's figures, over every row matching the criteria — not
+/// just the page in hand. The client used to add up the loaded page, which read
+/// as a total and wasn't one as soon as there was a second page.
+class TxnTotals {
+  const TxnTotals({
+    required this.count,
+    required this.incomeMinor,
+    required this.spendingMinor,
+    this.exact = true,
+  });
+
+  /// Every matching row, including transfers and settlements that move money
+  /// without being income or spending.
+  final int count;
+  final int incomeMinor;
+  final int spendingMinor;
+
+  /// False when the server hit its scan ceiling: these are a floor, not a total.
+  final bool exact;
+
+  TxnTotals operator +(TxnTotals other) => TxnTotals(
+        count: count + other.count,
+        incomeMinor: incomeMinor + other.incomeMinor,
+        spendingMinor: spendingMinor + other.spendingMinor,
+        exact: exact && other.exact,
+      );
+}
+
 class TxnPage {
   const TxnPage({
     required this.rows,
     this.nextCursor,
     this.degraded = false,
+    this.totals,
   });
 
-  const TxnPage.empty() : rows = const [], nextCursor = null, degraded = false;
+  const TxnPage.empty()
+      : rows = const [],
+        nextCursor = null,
+        degraded = false,
+        totals = null;
 
   final List<LedgerTransaction> rows;
+
+  /// Set on the first page of a result set only; later pages inherit it, and it
+  /// is null when the server predates this field.
+  final TxnTotals? totals;
 
   /// Null when the server has nothing left to return.
   final String? nextCursor;
@@ -184,6 +221,16 @@ class TransactionSearchService implements TransactionSearchApi {
       ],
       nextCursor: data['nextCursor'] as String?,
       degraded: data['degraded'] as bool? ?? false,
+      totals: switch (data['totals']) {
+        final Map<Object?, Object?> t => TxnTotals(
+            count: (t['count'] as num?)?.toInt() ?? 0,
+            incomeMinor: (t['incomeMinor'] as num?)?.toInt() ?? 0,
+            spendingMinor: (t['spendingMinor'] as num?)?.toInt() ?? 0,
+            exact: t['exact'] as bool? ?? true,
+          ),
+        // Absent on later pages, and on a server deployed before totals existed.
+        _ => null,
+      },
     );
   }
 }

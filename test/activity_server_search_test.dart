@@ -196,6 +196,53 @@ void main() {
     expect(find.textContaining('loaded on this device'), findsOneWidget);
   });
 
+  testWidgets('the header reports the whole result set, not the loaded page',
+      (tester) async {
+    // The bug: with 118 matches the header added up the 50 rows it had and
+    // labelled them "50 shown", which reads as a total.
+    final api = _FakeSearch([
+      TxnPage(
+        rows: [for (var i = 0; i < 12; i++) _txn('a$i', 10000)],
+        nextCursor: 'cursor-1',
+        totals: const TxnTotals(
+            count: 118, incomeMinor: 24355400, spendingMinor: 4537100),
+      ),
+    ]);
+    await _pump(tester, api: api, repo: _repo());
+
+    expect(find.text('MATCHING TRANSACTIONS'), findsOneWidget);
+    expect(find.text('12 of 118'), findsOneWidget);
+    // Figures come from the server's count, not from summing the 12 loaded rows.
+    expect(find.textContaining('2,43,554'), findsOneWidget);
+    expect(find.textContaining('45,371'), findsOneWidget);
+  });
+
+  testWidgets('a count cut short by the scan ceiling is marked as a floor',
+      (tester) async {
+    final api = _FakeSearch([
+      TxnPage(
+        rows: [_txn('s1', 900000)],
+        totals: const TxnTotals(
+            count: 2000, incomeMinor: 0, spendingMinor: 900000, exact: false),
+      ),
+    ]);
+    await _pump(tester, api: api, repo: _repo());
+
+    expect(find.text('1 of 2000+'), findsOneWidget);
+  });
+
+  testWidgets('without server totals the header says what it actually counted',
+      (tester) async {
+    // A server deployed before totals existed, or local fallback.
+    final api = _FakeSearch([
+      TxnPage(rows: [_txn('s1', 900000)], nextCursor: 'more'),
+    ]);
+    await _pump(tester, api: api, repo: _repo());
+
+    expect(find.text('SHOWN TRANSACTIONS'), findsOneWidget);
+    expect(find.text('1 loaded · scroll for older'), findsOneWidget);
+  });
+
   testWidgets('a partial scan is labelled instead of implying completeness',
       (tester) async {
     final api = _FakeSearch([

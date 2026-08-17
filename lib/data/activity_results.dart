@@ -12,6 +12,7 @@ class ActivityResults {
     this.loadingMore = false,
     this.degraded = false,
     this.local = true,
+    this.totals,
   });
 
   final List<LedgerTransaction> rows;
@@ -24,6 +25,11 @@ class ActivityResults {
   /// The server stopped scanning early — the rows shown are right, but there may
   /// be more matches it didn't reach.
   final bool degraded;
+
+  /// Figures for every matching row, from the first page. Null in local mode and
+  /// on a server that predates them, in which case the screen adds up what it has
+  /// and labels it as loaded rather than total.
+  final TxnTotals? totals;
 
   /// True when these results were **not** server-ranked: nobody is signed in, or
   /// the callable is unreachable (it isn't deployed yet, or the device is
@@ -40,6 +46,7 @@ class ActivityResults {
     bool? loadingMore,
     bool? degraded,
     bool? local,
+    TxnTotals? totals,
   }) =>
       ActivityResults(
         rows: rows ?? this.rows,
@@ -48,6 +55,7 @@ class ActivityResults {
         loadingMore: loadingMore ?? this.loadingMore,
         degraded: degraded ?? this.degraded,
         local: local ?? this.local,
+        totals: totals ?? this.totals,
       );
 }
 
@@ -94,6 +102,7 @@ class ActivityResultsNotifier extends Notifier<ActivityResults> {
         cursor: page.nextCursor,
         degraded: page.degraded,
         local: false,
+        totals: page.totals,
       );
     } catch (_) {
       if (generation != _generation) return;
@@ -119,6 +128,9 @@ class ActivityResultsNotifier extends Notifier<ActivityResults> {
         cursor: page.nextCursor,
         degraded: page.degraded,
         local: false,
+        // Later pages carry no figures of their own — the first page counted the
+        // whole result set already.
+        totals: state.totals,
       );
     } catch (_) {
       if (generation != _generation) return;

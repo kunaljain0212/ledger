@@ -66,6 +66,8 @@ export interface TxnLike {
   kind?: string;
   tagId?: string | null;
   amountMinor?: number;
+  /** This user's own share of a shared expense; absent on everything else. */
+  personalShareMinor?: number | null;
   date?: string;
   deleted?: boolean;
   recurringRuleId?: string | null;
@@ -220,6 +222,46 @@ export function matches(t: TxnLike, c: Criteria): boolean {
   if (c.recurring && !t.recurringRuleId) return false;
   if (c.split && !t.sharedExpenseId) return false;
   return true;
+}
+
+/**
+ * The Activity header's figures, over *every* row matching the criteria rather
+ * than the page being returned. Before this the client added up the page it had
+ * loaded, so "50 shown · ₹45,371 out" described the first fifty rows while
+ * reading as a total.
+ */
+export interface Totals {
+  count: number;
+  incomeMinor: number;
+  spendingMinor: number;
+}
+
+/**
+ * Folds one matching row into [Totals], mirroring the client's analytics rules
+ * exactly — `TransactionKind.countsInAnalytics` and
+ * `LedgerTransaction.analyticsMinor`:
+ *
+ * * transfers, adjustments and settlements move money without being income or
+ *   spending, so they are counted but contribute nothing;
+ * * a shared expense contributes only this user's own share;
+ * * a refund nets against spending rather than counting as income.
+ *
+ * `count` includes every matching row, money-moving or not — it answers "how
+ * many rows is this list", which is what the header says.
+ */
+export function addToTotals(t: TxnLike, into: Totals): void {
+  into.count++;
+  switch (t.kind) {
+    case "income":
+      into.incomeMinor += t.amountMinor ?? 0;
+      break;
+    case "expense":
+      into.spendingMinor += t.personalShareMinor ?? t.amountMinor ?? 0;
+      break;
+    case "refund":
+      into.spendingMinor -= t.amountMinor ?? 0;
+      break;
+  }
 }
 
 export interface SortSpec {

@@ -37,6 +37,20 @@ class ActivityViewRequest {
   final String? tagLabel;
 }
 
+/// The window Activity opens on: the calendar month so far.
+///
+/// Showing the entire ledger by default made the header's figures useless — an
+/// all-time in/out total answers no question anyone asks of a transaction list,
+/// and counting it made the server walk every document the user has ever
+/// written. A month is what the summary is actually about, and it keeps that walk
+/// bounded by something real rather than by the scan ceiling. The range is a
+/// normal removable filter, so clearing the chip still gives all-time.
+DateTimeRange thisMonthToDate([DateTime? now]) {
+  final n = now ?? DateTime.now();
+  return DateTimeRange(
+      start: DateTime(n.year, n.month), end: DateTime(n.year, n.month, n.day));
+}
+
 /// Group key for the single flat run used by the amount sorts — never a real
 /// calendar day, so it can't collide with one.
 final _flatGroupKey = DateTime.fromMillisecondsSinceEpoch(0);
@@ -132,7 +146,22 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   bool _searching = false;
   String _query = '';
   TxnSort _sort = TxnSort.newest;
-  _TxnFilters _adv = const _TxnFilters();
+  /// Opens on the current month — but never overrides an Insights hand-off,
+  /// whose rows belong to whatever period that screen was showing.
+  late _TxnFilters _adv = widget.request.tagIds == null
+      ? _TxnFilters(range: thisMonthToDate())
+      : const _TxnFilters();
+
+  /// True while [_adv]'s range is still the untouched default rather than a range
+  /// the user picked. Only the default one gets stepped over by a search.
+  late bool _monthIsDefault = widget.request.tagIds == null;
+
+  /// The range actually in force. Searching is an explicit "find it anywhere", so
+  /// it ignores the default window — but never a range the user chose. Computed
+  /// rather than stored, so closing the search restores the month instead of
+  /// silently leaving the list wide open.
+  DateTimeRange? get _activeRange =>
+      _monthIsDefault && _query.trim().isNotEmpty ? null : _adv.range;
   final _searchCtrl = TextEditingController();
 
   /// The loaded-count at which we last asked for an older page, so scrolling
@@ -171,10 +200,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   bool _matchesAdvanced(LedgerTransaction t) {
     final f = _adv;
     if (_linkedTagIds != null && !_linkedTagIds!.contains(t.tagId)) return false;
-    if (f.range != null) {
+    final range = _activeRange;
+    if (range != null) {
       final day = DateTime(t.date.year, t.date.month, t.date.day);
-      final start = DateTime(f.range!.start.year, f.range!.start.month, f.range!.start.day);
-      final end = DateTime(f.range!.end.year, f.range!.end.month, f.range!.end.day);
+      final start = DateTime(range.start.year, range.start.month, range.start.day);
+      final end = DateTime(range.end.year, range.end.month, range.end.day);
       if (day.isBefore(start) || day.isAfter(end)) return false;
     }
     if (f.accountId != null &&
@@ -239,8 +269,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           : [for (final id in linked) ?id],
       untaggedIn: linked != null && linked.contains(null),
       accountId: _adv.accountId,
-      from: _adv.range == null ? null : _isoDay(_adv.range!.start),
-      to: _adv.range == null ? null : _isoDay(_adv.range!.end),
+      from: _activeRange == null ? null : _isoDay(_activeRange!.start),
+      to: _activeRange == null ? null : _isoDay(_activeRange!.end),
       minMinor: _adv.minMinor,
       maxMinor: _adv.maxMinor,
       uncategorized: _adv.uncategorizedOnly,
@@ -290,6 +320,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     if (result != null) {
       setState(() {
         _adv = result.$1;
+        _monthIsDefault = false;
         _sort = result.$2;
       });
     }
@@ -299,7 +330,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   /// filtered-down list is never mistaken for an empty ledger.
   int get _activeFilterCount {
     var n = 0;
-    if (_adv.range != null) n++;
+    if (_activeRange != null) n++;
     if (_adv.accountId != null) n++;
     if (_adv.tagId != null) n++;
     if (_adv.minMinor != null) n++;
@@ -319,6 +350,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   void _clearFilters() => setState(() {
         _adv = const _TxnFilters();
+        _monthIsDefault = false;
         _linkedTagIds = null;
         _linkedTagLabel = null;
         _filter = 'All';
@@ -328,16 +360,26 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   /// Removable chips describing the active advanced filters.
   List<Widget> _activeFilterChips(LedgerRepository repo) {
-    if (_adv.isEmpty && _linkedTagIds == null) return const [];
+    if (_adv.isEmpty && _activeRange == null && _linkedTagIds == null) {
+      return const [];
+    }
     final chips = <Widget>[];
     void chip(String label, VoidCallback onRemove) {
       chips.add(_RemovableChip(label: label, onRemove: onRemove));
     }
 
-    if (_adv.range != null) {
+    final range = _activeRange;
+    if (range != null) {
+      final month = thisMonthToDate();
+      final isThisMonth = range.start == month.start && range.end == month.end;
       chip(
-          '${_dayLabel(_adv.range!.start)} – ${_dayLabel(_adv.range!.end)}',
-          () => setState(() => _adv = _adv.copyWith(range: () => null)));
+          isThisMonth
+              ? 'This month'
+              : '${_dayLabel(range.start)} – ${_dayLabel(range.end)}',
+          () => setState(() {
+                _adv = _adv.copyWith(range: () => null);
+                _monthIsDefault = false;
+              }));
     }
     if (_adv.accountId != null) {
       chip(repo.accountById(_adv.accountId!)?.name ?? 'Account',
@@ -460,6 +502,22 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       if (t.kind == TransactionKind.refund) spending -= t.amountMinor;
     }
 
+    // The server counts the whole result set, so the header describes every match
+    // rather than the page in hand. Balance corrections are added on top: they
+    // live outside the transactions collection, so the server never saw them.
+    final serverTotals = results.totals;
+    var matching = serverTotals?.count;
+    if (serverTotals != null) {
+      income = serverTotals.incomeMinor;
+      spending = serverTotals.spendingMinor;
+      for (final t in repo.transactions) {
+        if (!t.id.startsWith('adj_') || !correctionMatches(t, criteria)) continue;
+        matching = matching! + 1;
+        // Adjustments move a balance without being income or spending, which is
+        // why only the count changes here.
+      }
+    }
+
     return SafeArea(
       bottom: false,
       child: NotificationListener<ScrollNotification>(
@@ -520,7 +578,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                         onTap: () => setState(() => _filter = _filters[i])),
                   ),
                 ),
-                if (!_adv.isEmpty || _linkedTagIds != null) ...[
+                if (_activeRange != null ||
+                    !_adv.isEmpty ||
+                    _linkedTagIds != null) ...[
                   const SizedBox(height: 8),
                   Wrap(spacing: 6, runSpacing: 6, children: _activeFilterChips(repo)),
                 ],
@@ -529,7 +589,13 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     count: txns.length,
                     income: Money(income),
                     spending: Money(spending),
-                    hasMore: repo.hasMoreTransactions,
+                    // In server mode the cursor is what says more exist; the
+                    // streamed window's own flag only speaks for local results.
+                    hasMore: results.local
+                        ? repo.hasMoreTransactions
+                        : results.hasMore,
+                    matching: matching,
+                    exact: serverTotals?.exact ?? true,
                     hidden: hidden),
               ]),
             ),
@@ -836,12 +902,34 @@ class _SummaryBar extends StatelessWidget {
       required this.income,
       required this.spending,
       required this.hasMore,
-      required this.hidden});
+      required this.hidden,
+      this.matching,
+      this.exact = true});
+
+  /// Rows on screen right now.
   final int count;
   final Money income;
   final Money spending;
   final bool hasMore;
   final bool hidden;
+
+  /// Every row matching the filters, counted by the server. When present the
+  /// figures beside it describe that whole set; when null they describe [count]
+  /// loaded rows, and the label says so.
+  final int? matching;
+
+  /// False when the server stopped counting at its scan ceiling.
+  final bool exact;
+
+  String get _label {
+    final total = matching;
+    if (total == null) {
+      return hasMore ? '$count loaded · scroll for older' : '$count shown';
+    }
+    final n = exact ? '$total' : '$total+';
+    if (total > count) return '$count of $n';
+    return '$n matching';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -855,13 +943,13 @@ class _SummaryBar extends StatelessWidget {
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('SHOWN TRANSACTIONS',
+            Text(matching == null ? 'SHOWN TRANSACTIONS' : 'MATCHING TRANSACTIONS',
                 style: AppType.sans(10.5,
                     weight: FontWeight.w500,
                     color: AppColors.textOnInk.withValues(alpha: .55),
                     letterSpacing: .7)),
             const SizedBox(height: 4),
-            Text(hasMore ? '$count loaded · scroll for older' : '$count shown',
+            Text(_label,
                 style: AppType.sans(15, weight: FontWeight.w600, color: AppColors.textOnInk, numeric: true)),
           ]),
         ),
@@ -1161,7 +1249,7 @@ class _FilterSheetState extends State<_FilterSheet> {
     final today = DateTime(n.year, n.month, n.day);
     setState(() {
       _range = switch (label) {
-        'This month' => DateTimeRange(start: DateTime(n.year, n.month), end: today),
+        'This month' => thisMonthToDate(n),
         'Last month' => DateTimeRange(
             start: DateTime(n.year, n.month - 1),
             end: DateTime(n.year, n.month, 0),

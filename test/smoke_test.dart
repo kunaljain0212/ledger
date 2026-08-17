@@ -195,15 +195,19 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(_host(const TransactionsScreen()));
-    expect(find.text('Uber to office'), findsOneWidget);
-    expect(find.text('Electricity Bill'), findsOneWidget);
+    // Activity opens on the current month, and the fixture's entries are older —
+    // so the list starts scoped, with the window named.
+    expect(find.text('This month'), findsOneWidget);
+    expect(find.text('Uber to office'), findsNothing);
 
-    // Open search and type a query that matches only one transaction.
+    // Searching is an explicit "find it anywhere", so it steps over the default
+    // window (the chip goes with it) and reaches the older entry.
     await tester.tap(find.byIcon(Icons.search).first);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'uber');
     await tester.pumpAndSettle();
 
+    expect(find.text('This month'), findsNothing);
     expect(find.text('Uber to office'), findsOneWidget);
     expect(find.text('Electricity Bill'), findsNothing);
   });
@@ -217,6 +221,10 @@ void main() {
       key: ValueKey('income-activity'),
       request: ActivityViewRequest(kindFilter: 'Income'),
     )));
+    // A kind hand-off keeps the default month, so reach past it the way a user
+    // would — by dismissing the window chip.
+    await tester.tap(find.byIcon(Icons.close).first);
+    await tester.pumpAndSettle();
     expect(find.text('July salary'), findsOneWidget);
     expect(find.text('Uber to office'), findsNothing);
 

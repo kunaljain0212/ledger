@@ -1,6 +1,8 @@
 import {
   Criteria,
+  Totals,
   TxnLike,
+  addToTotals,
   decodeCursor,
   derivedFields,
   derivedUnchanged,
@@ -227,5 +229,56 @@ describe("cursor", () => {
   test("garbage decodes to null rather than throwing", () => {
     expect(decodeCursor("not-base64-json")).toBeNull();
     expect(decodeCursor(undefined)).toBeNull();
+  });
+});
+
+describe("addToTotals", () => {
+  const fold = (rows: TxnLike[]) => {
+    const totals: Totals = { count: 0, incomeMinor: 0, spendingMinor: 0 };
+    for (const r of rows) addToTotals(r, totals);
+    return totals;
+  };
+
+  it("counts income and spending separately", () => {
+    expect(
+      fold([
+        { kind: "income", amountMinor: 20000 },
+        { kind: "expense", amountMinor: 5000 },
+      ])
+    ).toEqual({ count: 2, incomeMinor: 20000, spendingMinor: 5000 });
+  });
+
+  it("attributes only this user's share of a shared expense", () => {
+    // The payer's charge moves the whole bill but only their share is spending —
+    // matching LedgerTransaction.analyticsMinor.
+    expect(
+      fold([
+        { kind: "expense", amountMinor: 360600, personalShareMinor: 120200 },
+      ]).spendingMinor
+    ).toBe(120200);
+  });
+
+  it("falls back to the full amount when there is no share", () => {
+    expect(
+      fold([{ kind: "expense", amountMinor: 5000, personalShareMinor: null }])
+        .spendingMinor
+    ).toBe(5000);
+  });
+
+  it("nets a refund against spending instead of counting it as income", () => {
+    const t = fold([
+      { kind: "expense", amountMinor: 5000 },
+      { kind: "refund", amountMinor: 2000 },
+    ]);
+    expect(t).toEqual({ count: 2, incomeMinor: 0, spendingMinor: 3000 });
+  });
+
+  it("counts transfers, adjustments and settlements without any money", () => {
+    const t = fold([
+      { kind: "transfer", amountMinor: 100000 },
+      { kind: "adjustment", amountMinor: 70000 },
+      { kind: "settlement", amountMinor: 1080 },
+    ]);
+    expect(t).toEqual({ count: 3, incomeMinor: 0, spendingMinor: 0 });
   });
 });

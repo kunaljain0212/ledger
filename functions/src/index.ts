@@ -16,7 +16,9 @@ import {
 } from "./recurrence";
 import {
   Criteria,
+  Totals,
   TxnLike as SearchTxn,
+  addToTotals,
   decodeCursor,
   derivedFields,
   derivedUnchanged,
@@ -702,7 +704,18 @@ export const searchTransactions = onCall(async (req) => {
   let scanned = 0;
   let exhausted = false;
 
-  while (rows.length < limit && scanned < MAX_SCAN) {
+  // The header's figures describe the whole result set, so the first page keeps
+  // scanning past its own last row to count the rest. Later pages inherit those
+  // figures rather than paying for the walk again.
+  const wantTotals = !c.cursor;
+  const totals: Totals = { count: 0, incomeMinor: 0, spendingMinor: 0 };
+  // Where the next page resumes. Held separately from the scan position, which
+  // the totals walk pushes well past the end of this page.
+  let pageEndValue: unknown;
+  let pageEndId: string | undefined;
+  let moreMatches = false;
+
+  while (scanned < MAX_SCAN) {
     const snap = await build(afterValue, afterId).get();
     if (snap.empty) {
       exhausted = true;
@@ -713,27 +726,52 @@ export const searchTransactions = onCall(async (req) => {
       const data = doc.data() as SearchTxn;
       afterValue = (data as Record<string, unknown>)[spec.field];
       afterId = doc.id;
-      if (matches(data, c) && rows.length < limit) {
+      if (!matches(data, c)) continue;
+      if (rows.length < limit) {
         rows.push({ id: doc.id, ...jsonSafe(doc.data()) });
+        if (rows.length === limit) {
+          pageEndValue = afterValue;
+          pageEndId = afterId;
+        }
+      } else {
+        moreMatches = true;
       }
+      if (wantTotals) addToTotals(data, totals);
     }
     if (snap.size < SCAN_CHUNK) {
       exhausted = true;
       break;
     }
+    // Nothing left to learn once the page is full and the totals are in hand.
+    if (rows.length >= limit && !wantTotals) break;
   }
 
-  // Only hand back a cursor when there is somewhere left to resume from.
-  const nextCursor =
-    exhausted || afterId === undefined || afterValue === undefined
-      ? null
-      : encodeCursor({ v: afterValue as string | number, id: afterId });
+  // Resume from the page's last *returned* row, not the last scanned one. The
+  // scan runs to the end of its 200-document chunk after the page is full (and,
+  // on a first page, right to the end of the result set), so a cursor built from
+  // the scan position would skip every match in between.
+  //
+  // A first page knows for certain whether anything follows, because the totals
+  // walk already looked. Later pages hand back a cursor and let the next call
+  // find out — at worst that costs one empty page, never a lost row.
+  let nextCursor: string | null = null;
+  if (pageEndId !== undefined && pageEndValue !== undefined) {
+    if (!wantTotals || moreMatches) {
+      nextCursor = encodeCursor({
+        v: pageEndValue as string | number,
+        id: pageEndId,
+      });
+    }
+  }
 
   return {
     rows,
     nextCursor,
     degraded: !exhausted && rows.length < limit,
     scanned,
+    // `exact` is false when MAX_SCAN cut the walk short: the figures are a floor,
+    // not a total, and the client says so rather than quoting them flat.
+    totals: wantTotals ? { ...totals, exact: exhausted } : null,
   };
 });
 

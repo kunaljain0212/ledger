@@ -47,8 +47,14 @@ void main() {
               matching: find.byType(Scrollable))
           .first;
 
-      // Switch to Activity, then scroll it down.
+      // Switch to Activity. It opens on the current month, and the fixture's
+      // entries are older, so drop that window to get a list long enough to
+      // scroll at all.
       await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+          of: find.byType(TransactionsScreen),
+          matching: find.byIcon(Icons.close)));
       await tester.pumpAndSettle();
       await tester.drag(list, const Offset(0, -320));
       await tester.pumpAndSettle();
