@@ -16,7 +16,6 @@ import '../../domain/shared/balance_math.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/recurring_rule.dart';
-import '../transactions/add_transaction_screen.dart';
 import '../transactions/transactions_screen.dart';
 import '../../widgets/async.dart';
 import '../../widgets/common.dart';
@@ -84,8 +83,6 @@ class HomeScreen extends ConsumerWidget {
                 _OverdueBanner(
                     info: ov, hidden: hidden, onTap: () => context.push('/card', extra: ov.cardId)),
               ],
-              const SizedBox(height: Insets.lg),
-              const _QuickActions(),
               const SizedBox(height: Insets.section),
               _ThisMonth(
                 summary: summary,
@@ -154,8 +151,6 @@ class _HomeSkeleton extends StatelessWidget {
           ]),
         ),
       ),
-      const SizedBox(height: Insets.lg),
-      const _QuickActions(),
       const SizedBox(height: Insets.section),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -488,61 +483,6 @@ class _OverdueBanner extends StatelessWidget {
           ),
         ]),
         ),
-      ),
-    );
-  }
-}
-
-class _QuickActions extends StatelessWidget {
-  const _QuickActions();
-
-  // label, glyph, bg, fg, kind (null → balance-update route).
-  static const _defs = <(String, String, int, int, TransactionKind?)>[
-    ('Expense', '−', 0xFFFBEFEB, 0xFFA8402C, TransactionKind.expense),
-    ('Income', '+', 0xFFE6F1EA, 0xFF1F5D3F, TransactionKind.income),
-    ('Transfer', '⇄', 0xFFE4EAF6, 0xFF2A4A7C, TransactionKind.transfer),
-    ('Update', '=', 0xFFFBF3E2, 0xFF8A5A12, null),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
-      child: Row(
-        children: [
-          for (final (i, d) in _defs.indexed) ...[
-            if (i != 0) const SizedBox(width: 8),
-            Expanded(
-              child: GestureDetector(
-                onTap: () => d.$5 == null
-                    ? context.push('/balance')
-                    : context.push('/add', extra: AddTransactionArgs(initialKind: d.$5)),
-                child: SurfaceCard(
-                  padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
-                  radius: Radii.field,
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Container(
-                      width: 30,
-                      height: 30,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                          color: Color(d.$3),
-                          borderRadius: BorderRadius.circular(10)),
-                      child: Text(d.$2,
-                          style: AppType.sans(15,
-                              weight: FontWeight.w600, color: Color(d.$4))),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(d.$1,
-                        style: AppType.sans(10.5,
-                            weight: FontWeight.w500,
-                            color: AppColors.neutralFg)),
-                  ]),
-                ),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
