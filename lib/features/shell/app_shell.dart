@@ -31,7 +31,37 @@ class _AppShellState extends State<AppShell> {
   bool _pttActive = false;
   bool _pttReleased = false;
 
-  void _go(int i) => setState(() => _index = i);
+  /// One scroll controller per tab, handed to the page through
+  /// [PrimaryScrollController] so re-tapping the active tab can scroll it home.
+  /// The pages live in an [IndexedStack], so these stay attached across
+  /// switches — never recreate them per tab.
+  final _scrollers = List.generate(4, (_) => ScrollController());
+
+  @override
+  void dispose() {
+    for (final c in _scrollers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _go(int i) {
+    // Re-tapping the tab you are already on scrolls that page back to the top,
+    // the standard iOS gesture. `offset` asserts a single attached position, so
+    // check the positions instead of reading it blind.
+    if (i == _index) {
+      final c = _scrollers[i];
+      if (c.hasClients &&
+          c.positions.length == 1 &&
+          c.positions.first.pixels > 0) {
+        c.animateTo(0,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic);
+      }
+      return;
+    }
+    setState(() => _index = i);
+  }
 
   void _openAccounts([String filter = 'All']) => setState(() {
         _accountsFilter = filter;
@@ -73,7 +103,13 @@ class _AppShellState extends State<AppShell> {
       backgroundColor: AppColors.canvas,
       extendBody: true,
       body: Stack(children: [
-        IndexedStack(index: _index, children: pages),
+        IndexedStack(
+          index: _index,
+          children: [
+            for (final (i, page) in pages.indexed)
+              PrimaryScrollController(controller: _scrollers[i], child: page),
+          ],
+        ),
         if (_pttActive)
           PushToTalkPanel(
             released: _pttReleased,
