@@ -64,6 +64,12 @@ class RecurringWriter {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
+  /// Removes the rule itself. Entries it already generated are real
+  /// transactions and are left alone (their `recurringRuleId` simply stops
+  /// resolving, which no screen depends on).
+  Future<void> delete(String ruleId) =>
+      refs.recurringRules.doc(ruleId).delete();
+
   /// Reassigns a blocked rule's source sub-account and clears its attention
   /// state, so generation resumes. Also recomputes the route label.
   Future<void> reassignSource(RecurringRule rule, AccountRef newSource, String routeLabel) =>

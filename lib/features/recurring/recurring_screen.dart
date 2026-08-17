@@ -33,6 +33,9 @@ class RecurringScreen extends ConsumerWidget {
     final active = rules.where((r) => r.state != RecurringState.paused && r.state != RecurringState.ended).toList()
       ..sort((a, b) => a.nextOccurrence.compareTo(b.nextOccurrence));
     final paused = rules.where((r) => r.state == RecurringState.paused).toList();
+    // Ended rules generate nothing, but they still exist as documents — listed
+    // here so they can be deleted instead of lingering invisibly forever.
+    final ended = rules.where((r) => r.state == RecurringState.ended).toList();
     final attention = rules.where((r) => r.state == RecurringState.attention).toList();
     final queue = reviewQueue(
       rules,
@@ -120,7 +123,7 @@ class RecurringScreen extends ConsumerWidget {
                 padding: EdgeInsets.symmetric(horizontal: Insets.xl),
                 child: ShimmerRows(rows: 4),
               )
-            else if (active.isEmpty && paused.isEmpty)
+            else if (active.isEmpty && paused.isEmpty && ended.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: Insets.xl),
                 child: _Empty(),
@@ -145,6 +148,18 @@ class RecurringScreen extends ConsumerWidget {
                     Text('PAUSED · ${paused.length}', style: AppType.overline),
                     const SizedBox(height: 9),
                     for (final r in paused) _PausedRow(rule: r, ref: ref),
+                  ]),
+                ),
+              ],
+              if (ended.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('ENDED · ${ended.length}', style: AppType.overline),
+                    const SizedBox(height: 9),
+                    for (final r in ended)
+                      _PausedRow(rule: r, ref: ref, resumable: false),
                   ]),
                 ),
               ],
@@ -200,6 +215,10 @@ class _RuleCard extends StatelessWidget {
               body: 'No more entries will be generated. Past entries are kept.',
               confirmLabel: 'End');
           if (ok) await writer?.setState(rule.id, RecurringState.ended);
+        case 'Delete':
+          if (await confirmDeleteRule(context, rule)) {
+            await writer?.delete(rule.id);
+          }
         default:
           break;
       }
@@ -255,8 +274,8 @@ class _RuleCard extends StatelessWidget {
     final chip = _chip;
     final blocked = rule.reviewState == RecurrenceReviewState.blocked;
     final actions = blocked
-        ? ['Pick new source', 'End schedule']
-        : ['Skip next', 'Pause', 'Edit'];
+        ? ['Pick new source', 'End schedule', 'Delete']
+        : ['Skip next', 'Pause', 'Edit', 'Delete'];
 
     return SurfaceCard(
       color: AppColors.surface,
@@ -303,8 +322,9 @@ class _RuleCard extends StatelessWidget {
             for (final a in actions)
               BusyButton(
                 label: a,
-                color: AppColors.fill,
-                foreground: AppColors.neutralFg,
+                color: a == 'Delete' ? AppColors.terracottaTintBg : AppColors.fill,
+                foreground:
+                    a == 'Delete' ? AppColors.terracotta : AppColors.neutralFg,
                 expand: false,
                 height: 30,
                 fontSize: 11.5,
@@ -339,10 +359,25 @@ class _RuleCard extends StatelessWidget {
   }
 }
 
+/// Confirms removing the rule itself. Generated entries are real money and are
+/// never touched, so the copy says so before the user commits.
+Future<bool> confirmDeleteRule(BuildContext context, RecurringRule rule) =>
+    showLedgerConfirm(context,
+        title: 'Delete this schedule?',
+        body:
+            'The ${rule.title} schedule is removed for good. Entries it already '
+            'added stay in your ledger and balances are untouched.',
+        confirmLabel: 'Delete');
+
 class _PausedRow extends StatelessWidget {
-  const _PausedRow({required this.rule, required this.ref});
+  const _PausedRow({required this.rule, required this.ref, this.resumable = true});
   final RecurringRule rule;
   final WidgetRef ref;
+
+  /// Ended schedules use this row too, minus Resume: resuming one would re-seed
+  /// the catch-up planner from `lastGeneratedAt` and backfill every entry it
+  /// skipped while ended.
+  final bool resumable;
 
   @override
   Widget build(BuildContext context) {
@@ -362,22 +397,42 @@ class _PausedRow extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(rule.title, style: AppType.sans(13, weight: FontWeight.w500)),
               const SizedBox(height: 2),
-              Text(rule.note ?? 'Paused', style: AppType.sans(11, color: AppColors.textTertiary)),
+              Text(rule.note ?? (resumable ? 'Paused' : 'Ended'),
+                  style: AppType.sans(11, color: AppColors.textTertiary)),
             ]),
           ),
+          if (resumable)
+            BusyTextAction(
+              label: 'Resume',
+              color: AppColors.green,
+              onTap: () async {
+                final writer = ref.read(recurringWriterProvider);
+                if (writer == null) {
+                  _RuleCard._notSignedIn(context);
+                  return;
+                }
+                try {
+                  await writer.setState(rule.id, RecurringState.enabled);
+                } catch (_) {
+                  if (context.mounted) _RuleCard._failed(context, 'Resume');
+                }
+              },
+            ),
+          const SizedBox(width: 6),
           BusyTextAction(
-            label: 'Resume',
-            color: AppColors.green,
+            label: 'Delete',
+            color: AppColors.terracotta,
             onTap: () async {
               final writer = ref.read(recurringWriterProvider);
               if (writer == null) {
                 _RuleCard._notSignedIn(context);
                 return;
               }
+              if (!await confirmDeleteRule(context, rule)) return;
               try {
-                await writer.setState(rule.id, RecurringState.enabled);
+                await writer.delete(rule.id);
               } catch (_) {
-                if (context.mounted) _RuleCard._failed(context, 'Resume');
+                if (context.mounted) _RuleCard._failed(context, 'Delete');
               }
             },
           ),
