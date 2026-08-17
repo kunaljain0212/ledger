@@ -166,6 +166,12 @@ class SplitRowInfo {
   /// The payer's first name — row meta and outcome copy stay short.
   String get payerFirstName =>
       iPaid ? 'you' : payerName.split(' ').first;
+
+  /// This user owes the entire bill — a "split" in name only, because there is
+  /// no second share to compare against. Rows say "all yours" rather than
+  /// quoting the same figure twice or claiming "1 ways".
+  bool get isWholeBillYours =>
+      billTotalMinor > 0 && myShareMinor == billTotalMinor;
 }
 
 /// Split descriptors keyed by shared-expense id. Used by the transaction lists

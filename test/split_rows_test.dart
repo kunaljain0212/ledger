@@ -103,6 +103,35 @@ void main() {
     expect(find.textContaining('yours'), findsNothing);
   });
 
+  testWidgets('owing the whole bill reads "all yours" and fills the bar',
+      (tester) async {
+    // A friend paid and this user owes 100%: there is no second share, so "1
+    // ways" is nonsense, quoting the bill repeats the row amount, and a bar with
+    // a gap in it says somebody else is on the split when nobody is.
+    await _pumpRow(tester, _participantTxn(),
+        split: _info(iPaid: false, ways: 1, bill: 120200, myShare: 120200));
+
+    expect(find.text('Dining · Ketan paid · all yours'), findsOneWidget);
+    expect(find.textContaining('ways'), findsNothing);
+    expect(find.textContaining('of ₹'), findsNothing);
+    expect(
+        tester
+            .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
+            .widthFactor,
+        1.0);
+  });
+
+  testWidgets('a partial share still stops short of a full bar', (tester) async {
+    await _pumpRow(tester, _participantTxn(),
+        split: _info(iPaid: false, myShare: 120200));
+
+    expect(
+        tester
+            .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
+            .widthFactor,
+        lessThan(1.0));
+  });
+
   testWidgets('a disputed share is struck through and labelled', (tester) async {
     await _pumpRow(tester, _participantTxn(),
         split: _info(iPaid: false, myShare: 120200, disputed: true));

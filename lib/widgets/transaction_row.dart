@@ -64,9 +64,15 @@ String transactionMeta(LedgerTransaction t, String? tagName,
   final head = tagName ?? t.kind.label;
   if (isSplitRow(t)) {
     if (split == null) return head; // Figures arrive with the shared pull.
+    // The whole bill is yours: naming it would repeat the row amount, and "1
+    // ways" is not a division worth spelling out.
+    if (split.isWholeBillYours) {
+      return '$head · ${split.payerFirstName} paid · all yours';
+    }
     final bill =
         MoneyFormatter.magnitude(Money(split.billTotalMinor, currency: split.currency));
-    return '$head · ${split.payerFirstName} paid $bill · ${split.ways} ways';
+    final ways = split.ways == 1 ? '1 way' : '${split.ways} ways';
+    return '$head · ${split.payerFirstName} paid $bill · $ways';
   }
   final account = t.source?.label ?? t.destination?.label;
   return (account == null || account.isEmpty) ? head : '$head · $account';
@@ -218,10 +224,10 @@ class TransactionRow extends StatelessWidget {
                           .copyWith(decoration: TextDecoration.lineThrough)
                       : AppType.amount,
                 ),
-                if (isSplit && split != null) ...[
+                if (isSplit && split != null && _subAmount(split!) != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    _subAmount(split!),
+                    _subAmount(split!)!,
                     // Never wraps at normal sizes; allowed to at large ones,
                     // where the row is meant to grow rather than clip.
                     softWrap: roomy,
@@ -248,9 +254,12 @@ class TransactionRow extends StatelessWidget {
   /// The quiet second figure under the row amount. The row amount already shows
   /// the share when a friend paid, so this names the bill instead — never the
   /// same number twice.
-  String _subAmount(SplitRowInfo s) {
+  String? _subAmount(SplitRowInfo s) {
     if (s.myShareDisputed) return 'share disputed';
     if (s.myShareMinor == 0) return 'not your expense';
+    // Share and bill are the same figure, which the row amount already shows —
+    // the meta line carries "all yours" instead.
+    if (s.isWholeBillYours) return null;
     String money(int minor) => hidden
         ? MoneyFormatter.hiddenMask
         : MoneyFormatter.magnitude(Money(minor, currency: s.currency));
@@ -357,9 +366,10 @@ class ForkArrowPainter extends CustomPainter {
   bool shouldRepaint(covariant ForkArrowPainter old) => old.color != color;
 }
 
-/// How much of the bill is this user's share: 84×4, clamped to 8–92 % so a tiny
-/// or near-total share is still legible — the clamp is also what signals that
-/// somebody else is on the split.
+/// How much of the bill is this user's share: 84×4. Partial shares are clamped
+/// to 8–92 % so a sliver is still visible and a near-total share still reads as
+/// "somebody else is on this split" — but a share that *is* the whole bill fills
+/// the bar, because a gap there says the opposite of the truth.
 class _ProportionBar extends StatelessWidget {
   const _ProportionBar({required this.fraction, required this.disputed});
   final double fraction;
@@ -381,7 +391,9 @@ class _ProportionBar extends StatelessWidget {
         ),
         child: FractionallySizedBox(
           alignment: Alignment.centerLeft,
-          widthFactor: fraction <= 0 ? 0 : fraction.clamp(0.08, 0.92),
+          widthFactor: fraction <= 0
+              ? 0
+              : (fraction >= 1 ? 1.0 : fraction.clamp(0.08, 0.92)),
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: base,
