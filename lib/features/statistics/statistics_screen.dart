@@ -7,10 +7,12 @@ import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
+import '../../widgets/transaction_row.dart';
 import '../transactions/transactions_screen.dart';
 import 'chart_tooltip.dart';
 
@@ -34,6 +36,7 @@ class StatisticsScreen extends ConsumerWidget {
     final stats = ref.watch(statisticsProvider);
     final period = ref.watch(statsPeriodProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
+    final splits = ref.watch(splitRowInfoProvider);
 
     if (!repo.loaded) return const _Loading();
 
@@ -156,8 +159,13 @@ class StatisticsScreen extends ConsumerWidget {
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(t.title, style: AppType.sans(13, weight: FontWeight.w500)),
                               const SizedBox(height: 2),
+                              // Same meta contract as every transaction list:
+                              // built inline, a participant's split row (which
+                              // moved no account) ended in a dangling "· ".
                               Text(
-                                  '${repo.tagById(t.tagId)?.name ?? '—'} · ${t.source?.label ?? ''}',
+                                  transactionMeta(
+                                      t, repo.tagById(t.tagId)?.name,
+                                      split: splits[t.sharedExpenseId]),
                                   style: AppType.rowMeta),
                             ]),
                           ),
