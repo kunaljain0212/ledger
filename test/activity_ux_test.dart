@@ -131,6 +131,41 @@ void main() {
     });
   });
 
+  testWidgets('the filter sheet stays on screen and keeps Apply reachable',
+      (tester) async {
+    // The sheet is `isScrollControlled`, so before it was capped the criteria
+    // list pushed its own title up behind the status bar.
+    const height = 900.0;
+    tester.view.physicalSize = const Size(430, height);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_host(const TransactionsScreen(),
+        repo: InMemoryLedgerRepository(LedgerData.sample())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.tune));
+    await tester.pumpAndSettle();
+
+    final title = find.text('Filter & sort');
+    final top = tester.getTopLeft(title).dy;
+    // Header is on screen, and the whole sheet fits in 70% of the viewport.
+    expect(top, greaterThan(0));
+    expect(top, greaterThan(height * 0.3 - 1));
+    // Apply is pinned, so a long filter list can never hide it.
+    expect(tester.getBottomLeft(find.text('Apply')).dy, lessThan(height));
+
+    // Scrolling happens inside the sheet: the criteria move, the header doesn't.
+    final sheetList = find
+        .descendant(
+            of: find.byType(SingleChildScrollView),
+            matching: find.byType(Column))
+        .first;
+    await tester.drag(sheetList, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title).dy, top);
+    expect(find.text('Apply'), findsOneWidget);
+  });
+
   group('recurring schedules can be deleted', () {
     RecurringRule rule(String id, RecurringState state) => RecurringRule(
           id: id,

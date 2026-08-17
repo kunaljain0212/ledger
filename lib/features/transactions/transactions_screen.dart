@@ -1179,104 +1179,126 @@ class _FilterSheetState extends State<_FilterSheet> {
   Widget build(BuildContext context) {
     final repo = widget.repo;
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Insets.xl, 16, Insets.xl, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
+      child: ConstrainedBox(
+        // With `isScrollControlled` a sheet taller than the screen runs off the
+        // top — the title ended up behind the status bar. Cap the sheet and
+        // scroll the criteria inside it, so the header and Apply stay reachable
+        // however long the list of filters gets.
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Insets.xl, 16, Insets.xl, 0),
+                child: Row(children: [
                   Expanded(
-                      child: Text('Filter & sort', style: AppType.sans(16, weight: FontWeight.w600))),
+                      child: Text('Filter & sort',
+                          style: AppType.sans(16, weight: FontWeight.w600))),
                   GestureDetector(
                     onTap: _reset,
                     child: Text('Reset',
-                        style: AppType.sans(13, weight: FontWeight.w600, color: AppColors.terracotta)),
+                        style: AppType.sans(13,
+                            weight: FontWeight.w600, color: AppColors.terracotta)),
                   ),
                 ]),
-                const SizedBox(height: 10),
-                Text('SORT', style: AppType.overline),
-                for (final s in TxnSort.values)
-                  _SortOption(
-                      label: s.label,
-                      selected: _sort == s,
-                      onTap: () => setState(() => _sort = s)),
-                const SizedBox(height: 8),
-                Text('FILTERS', style: AppType.overline),
-                const SizedBox(height: 8),
-                _PickRow(
-                  label: 'Date range',
-                  value: _range == null ? null : '${_d(_range!.start)} – ${_d(_range!.end)}',
-                  placeholder: 'Any dates',
-                  onTap: _pickRange,
-                  onClear: _range == null ? null : () => setState(() => _range = null),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 32,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (final p in const [
-                        'This month',
-                        'Last month',
-                        'Last 7 days',
-                        'Last 30 days',
-                        'This year',
-                      ]) ...[
-                        LedgerChip(p, selected: false, onTap: () => _preset(p)),
-                        const SizedBox(width: 7),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.fromLTRB(Insets.xl, 10, Insets.xl, 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('SORT', style: AppType.overline),
+                        for (final s in TxnSort.values)
+                          _SortOption(
+                              label: s.label,
+                              selected: _sort == s,
+                              onTap: () => setState(() => _sort = s)),
+                        const SizedBox(height: 8),
+                        Text('FILTERS', style: AppType.overline),
+                        const SizedBox(height: 8),
+                        _PickRow(
+                          label: 'Date range',
+                          value: _range == null ? null : '${_d(_range!.start)} – ${_d(_range!.end)}',
+                          placeholder: 'Any dates',
+                          onTap: _pickRange,
+                          onClear: _range == null ? null : () => setState(() => _range = null),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 32,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final p in const [
+                                'This month',
+                                'Last month',
+                                'Last 7 days',
+                                'Last 30 days',
+                                'This year',
+                              ]) ...[
+                                LedgerChip(p, selected: false, onTap: () => _preset(p)),
+                                const SizedBox(width: 7),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _PickRow(
+                          label: 'Account',
+                          value: _accountId == null ? null : repo.accountById(_accountId!)?.name,
+                          placeholder: 'Any account',
+                          onTap: _pickAccount,
+                          onClear: _accountId == null ? null : () => setState(() => _accountId = null),
+                        ),
+                        const SizedBox(height: 8),
+                        _PickRow(
+                          label: 'Tag',
+                          value: _tagId == null ? null : repo.tagById(_tagId!)?.name,
+                          placeholder: 'Any tag',
+                          onTap: _pickTag,
+                          onClear: _tagId == null ? null : () => setState(() => _tagId = null),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(children: [
+                          Expanded(child: _AmountField(label: 'Min amount (₹)', controller: _minCtrl)),
+                          const SizedBox(width: 8),
+                          Expanded(child: _AmountField(label: 'Max amount (₹)', controller: _maxCtrl)),
+                        ]),
+                        const SizedBox(height: 12),
+                        Text('ONLY SHOW', style: AppType.overline),
+                        _ToggleRow(
+                          label: 'Uncategorized',
+                          hint: 'Entries with no tag yet',
+                          value: _uncategorizedOnly,
+                          onChanged: (v) => setState(() => _uncategorizedOnly = v),
+                        ),
+                        _ToggleRow(
+                          label: 'Split with a friend',
+                          hint: 'Anything tied to a shared expense',
+                          value: _sharedOnly,
+                          onChanged: (v) => setState(() => _sharedOnly = v),
+                        ),
+                        _ToggleRow(
+                          label: 'From a recurring rule',
+                          hint: 'Auto-generated occurrences',
+                          value: _recurringOnly,
+                          onChanged: (v) => setState(() => _recurringOnly = v),
+                        ),
                       ],
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                _PickRow(
-                  label: 'Account',
-                  value: _accountId == null ? null : repo.accountById(_accountId!)?.name,
-                  placeholder: 'Any account',
-                  onTap: _pickAccount,
-                  onClear: _accountId == null ? null : () => setState(() => _accountId = null),
-                ),
-                const SizedBox(height: 8),
-                _PickRow(
-                  label: 'Tag',
-                  value: _tagId == null ? null : repo.tagById(_tagId!)?.name,
-                  placeholder: 'Any tag',
-                  onTap: _pickTag,
-                  onClear: _tagId == null ? null : () => setState(() => _tagId = null),
-                ),
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(child: _AmountField(label: 'Min amount (₹)', controller: _minCtrl)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _AmountField(label: 'Max amount (₹)', controller: _maxCtrl)),
-                ]),
-                const SizedBox(height: 12),
-                Text('ONLY SHOW', style: AppType.overline),
-                _ToggleRow(
-                  label: 'Uncategorized',
-                  hint: 'Entries with no tag yet',
-                  value: _uncategorizedOnly,
-                  onChanged: (v) => setState(() => _uncategorizedOnly = v),
-                ),
-                _ToggleRow(
-                  label: 'Split with a friend',
-                  hint: 'Anything tied to a shared expense',
-                  value: _sharedOnly,
-                  onChanged: (v) => setState(() => _sharedOnly = v),
-                ),
-                _ToggleRow(
-                  label: 'From a recurring rule',
-                  hint: 'Auto-generated occurrences',
-                  value: _recurringOnly,
-                  onChanged: (v) => setState(() => _recurringOnly = v),
-                ),
-                const SizedBox(height: 16),
-                GestureDetector(
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Insets.xl, 12, Insets.xl, 20),
+                child: GestureDetector(
                   onTap: _apply,
                   child: Container(
                     height: 46,
@@ -1289,8 +1311,8 @@ class _FilterSheetState extends State<_FilterSheet> {
                             weight: FontWeight.w600, color: AppColors.textOnInk)),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
