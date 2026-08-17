@@ -175,6 +175,11 @@ class StatusChip extends StatelessWidget {
           BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
       child: Text(
         label.toUpperCase(),
+        // A state chip never wraps or breaks mid-label: whatever shares the row
+        // gives up space first.
+        softWrap: false,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: AppType.sans(9,
             weight: FontWeight.w600, color: fg, letterSpacing: 0.6),
       ),

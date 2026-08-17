@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
+import '../../data/firestore/shared_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../widgets/async.dart';
@@ -24,6 +25,7 @@ class StatementDetailScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.watch(ledgerRepositoryProvider);
+    final splits = ref.watch(splitRowInfoProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
     final statement = statementId != null
         ? repo.statements.where((s) => s.id == statementId).firstOrNull
@@ -209,8 +211,12 @@ class StatementDetailScreen extends ConsumerWidget {
                         TransactionRow(
                           included[i],
                           hidden: hidden,
-                          meta:
-                              '${repo.tagById(included[i].tagId)?.name ?? included[i].kind.label} · ${included[i].source?.label ?? included[i].destination?.label ?? ''}',
+                          split: splits[included[i].sharedExpenseId],
+                          flag: transactionFlag(included[i],
+                              split: splits[included[i].sharedExpenseId]),
+                          meta: transactionMeta(
+                              included[i], repo.tagById(included[i].tagId)?.name,
+                              split: splits[included[i].sharedExpenseId]),
                           divider: i < included.length - 1,
                         ),
                     ]),

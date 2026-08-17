@@ -15,12 +15,15 @@ import '../../data/ledger_repository.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/tag.dart';
+import '../../domain/shared/balance_math.dart';
 import '../../domain/shared/shared_models.dart';
+import '../../domain/shared/split_math.dart';
 import '../../widgets/async.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
 import '../friends/add_shared_expense_screen.dart';
+import '../friends/friends_ui.dart';
 import 'add_transaction_screen.dart';
 
 /// Transaction details — full record with its balance effect and safe
@@ -93,14 +96,35 @@ class TransactionDetailScreen extends ConsumerWidget {
     final myShareDisputed = myShare?.state == ShareState.disputed;
     // Who the split is with, for the cancel confirmation copy.
     var splitWith = 'your friend';
+    Connection? connection;
     if (sharedExpense != null && me != null) {
-      for (final c in sharedLedger?.connections ?? const []) {
+      for (final c in sharedLedger?.connections ?? const <Connection>[]) {
         if (c.id == sharedExpense.connectionId) {
+          connection = c;
           splitWith = c.displayName(c.otherUid(me.uid));
           break;
         }
       }
     }
+    final iPaid = sharedExpense != null && sharedExpense.creatorId == me?.uid;
+    // The settlement-aware truth about who is out of pocket lives in the pair
+    // balance, not in this one expense: shares here may already be settled.
+    final pairBalances = (me != null && connection != null && sharedLedger != null)
+        ? friendBalances(
+            myUid: me.uid,
+            friendUid: connection.otherUid(me.uid),
+            expenses: sharedLedger.expensesWith(connection.id),
+            settlements: sharedLedger.settlementsWith(connection.id),
+          )
+        : const <FriendBalance>[];
+    // The hero shows the whole bill. A participant's ledger row carries only
+    // their share, so the bill comes from the shared document when it has landed.
+    final billMinor = sharedExpense?.totalMinor ?? txn.amountMinor;
+    final myShareMinor = me == null
+        ? txn.personalShareMinor ?? txn.amountMinor
+        : sharedExpense?.shareFor(me.uid)?.amountMinor ??
+            txn.personalShareMinor ??
+            txn.amountMinor;
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -132,26 +156,29 @@ class TransactionDetailScreen extends ConsumerWidget {
             Center(
               child: Column(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: ks.bg,
-                      borderRadius: BorderRadius.circular(Radii.field),
-                    ),
-                    child: Text(
-                      txn.kind.glyph,
-                      style: AppType.sans(
-                        18,
-                        weight: FontWeight.w600,
-                        color: ks.fg,
+                  if (shared)
+                    SplitBadge(size: 44, disputed: myShareDisputed)
+                  else
+                    Container(
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: ks.bg,
+                        borderRadius: BorderRadius.circular(Radii.field),
+                      ),
+                      child: Text(
+                        txn.kind.glyph,
+                        style: AppType.sans(
+                          18,
+                          weight: FontWeight.w600,
+                          color: ks.fg,
+                        ),
                       ),
                     ),
-                  ),
                   const SizedBox(height: 12),
                   Text(
-                    txn.kind.label.toUpperCase(),
+                    shared ? 'SPLIT EXPENSE' : txn.kind.label.toUpperCase(),
                     style: AppType.sans(
                       11.5,
                       weight: FontWeight.w500,
@@ -161,12 +188,15 @@ class TransactionDetailScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 4),
                   MoneyText(
-                    txn.amount,
+                    sharedExpense == null
+                        ? txn.amount
+                        : Money(billMinor, currency: txn.currency),
                     serif: true,
                     serifSize: 46,
                     sign: SignMode.none,
                     hidden: hidden,
-                    semanticPrefix: txn.kind.label,
+                    semanticPrefix:
+                        sharedExpense == null ? txn.kind.label : 'Full bill',
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -178,9 +208,39 @@ class TransactionDetailScreen extends ConsumerWidget {
                     _dateLine(txn.date),
                     style: AppType.sans(12, color: AppColors.textTertiary),
                   ),
+                  // Until the shared document lands this row only knows its own
+                  // amount, so the split figures stay off the hero rather than
+                  // claiming a share is the whole bill.
+                  if (sharedExpense != null) ...[
+                    const SizedBox(height: 8),
+                    _SharePill(
+                      disputed: myShareDisputed,
+                      label: myShareDisputed
+                          ? 'Your share is disputed — not counted'
+                          : hidden
+                              ? 'Your share of this bill'
+                              : 'Your share ${MoneyFormatter.magnitude(Money(myShareMinor, currency: txn.currency))} '
+                                  'of ${MoneyFormatter.magnitude(Money(billMinor, currency: txn.currency))}',
+                    ),
+                  ],
                 ],
               ),
             ),
+            if (sharedExpense != null && me != null) ...[
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+                child: _SplitCard(
+                  expense: sharedExpense,
+                  connection: connection,
+                  myUid: me.uid,
+                  iPaid: iPaid,
+                  payerName: splitWith,
+                  payerAccountLabel: iPaid ? txn.source?.label : null,
+                  hidden: hidden,
+                ),
+              ),
+            ],
             const SizedBox(height: 22),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -215,11 +275,6 @@ class TransactionDetailScreen extends ConsumerWidget {
                     ),
                     if (txn.description?.isNotEmpty ?? false)
                       _field('Description', txn.description!),
-                    if (shared)
-                      _field(
-                        'Split',
-                        'Your share ${MoneyFormatter.magnitude(Money(txn.personalShareMinor ?? txn.amountMinor))} of ${MoneyFormatter.magnitude(txn.amount)}',
-                      ),
                     _field(
                       'Recurring',
                       txn.recurringRuleId == null ? 'Not linked' : 'Linked',
@@ -251,6 +306,17 @@ class TransactionDetailScreen extends ConsumerWidget {
                       style: AppType.sans(12.5, weight: FontWeight.w600),
                     ),
                     const SizedBox(height: 11),
+                    // A participant's share moves no cash at all — the row used
+                    // to show nothing here, which read as "no effect".
+                    if (shared && !iPaid) ...[
+                      Text(
+                        'No account moved — $splitWith paid the bill. Your share '
+                        'counts as spending and sits in the balance below.',
+                        style: AppType.sans(11.5,
+                            height: 1.45, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 11),
+                    ],
                     for (final entry in TransactionWriter.balanceDeltas(
                       txn,
                     ).entries) ...[
@@ -288,6 +354,34 @@ class TransactionDetailScreen extends ConsumerWidget {
                         },
                       ),
                       const SizedBox(height: 10),
+                    ],
+                    // The live balance with this friend, across every split and
+                    // settlement — tappable through to where it can be settled.
+                    if (shared && connection != null) ...[
+                      InkWell(
+                        onTap: () => context.push('/friends/${connection!.id}'),
+                        borderRadius: BorderRadius.circular(9),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(children: [
+                            Expanded(
+                              child: pairBalances.isEmpty
+                                  ? Text('Balance with $splitWith · all settled',
+                                      style: AppType.sans(12.5,
+                                          weight: FontWeight.w500))
+                                  : BalanceLine(pairBalances.first, splitWith),
+                            ),
+                            const Text('›',
+                                style: TextStyle(
+                                    fontSize: 16, color: Color(0xFFC6C9BE))),
+                          ]),
+                        ),
+                      ),
+                      if (myShareDisputed)
+                        Text('Unchanged while your share is disputed.',
+                            style: AppType.sans(11,
+                                color: AppColors.textTertiary)),
+                      const SizedBox(height: 6),
                     ],
                     const SizedBox(height: 2),
                     Row(
@@ -590,6 +684,229 @@ class TransactionDetailScreen extends ConsumerWidget {
       'Dec',
     ];
     return '${d.day} ${months[d.month - 1]} ${d.year}';
+  }
+}
+
+/// The hero's one-line summary of what part of the bill is the user's.
+class _SharePill extends StatelessWidget {
+  const _SharePill({required this.label, required this.disputed});
+  final String label;
+  final bool disputed;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color:
+              disputed ? AppColors.terracottaTintBg : AppColors.greenTintBg,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(label,
+            textAlign: TextAlign.center,
+            style: AppType.sans(11,
+                weight: FontWeight.w600,
+                numeric: true,
+                color: disputed
+                    ? AppColors.terracottaText
+                    : AppColors.greenTintFg)),
+      );
+}
+
+/// Explains the split rather than listing it: how the bill divides, who each
+/// segment belongs to, and what it means for this user's money.
+///
+/// Every figure comes from the shared document — there is no per-share settled
+/// state to show here, so this card never claims what is still owed; the
+/// settlement-aware balance lives in "Effect on balances".
+class _SplitCard extends StatelessWidget {
+  const _SplitCard({
+    required this.expense,
+    required this.connection,
+    required this.myUid,
+    required this.iPaid,
+    required this.payerName,
+    required this.payerAccountLabel,
+    required this.hidden,
+  });
+
+  final SharedExpense expense;
+  final Connection? connection;
+  final String myUid;
+  final bool iPaid;
+
+  /// The friend on the other side of this connection (the payer when [iPaid] is
+  /// false).
+  final String payerName;
+
+  /// The account the bill was paid from — known for the user's own payment only
+  /// (a friend's account is private to them).
+  final String? payerAccountLabel;
+  final bool hidden;
+
+  int get _myShareMinor => expense.shareFor(myUid)?.amountMinor ?? 0;
+  bool get _disputed => expense.shareFor(myUid)?.state == ShareState.disputed;
+
+  String _name(String uid) => uid == myUid
+      ? 'You'
+      : (connection?.displayName(uid) ?? payerName);
+
+  String _money(int minor) => hidden
+      ? MoneyFormatter.hiddenMask
+      : MoneyFormatter.magnitude(Money(minor, currency: expense.currency));
+
+  @override
+  Widget build(BuildContext context) {
+    final shares = expense.shares;
+    final others = shares.where((s) => s.uid != myUid);
+    final othersTotal = others.fold(0, (sum, s) => sum + s.amountMinor);
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(Radii.card),
+        border: Border.all(color: AppColors.hairline),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Split ${shares.length} ways · ${_methodLabel()}',
+            style: AppType.sans(12.5, weight: FontWeight.w600)),
+        const SizedBox(height: 2),
+        Text(
+          iPaid
+              ? 'You paid the full bill${payerAccountLabel == null ? '' : ' from $payerAccountLabel'}'
+              : '$payerName paid the full bill · nothing left your accounts',
+          style: AppType.sans(11, height: 1.4, color: AppColors.textTertiary),
+        ),
+        const SizedBox(height: 14),
+        // Flex-weighted segments, never percentages of the total: shares may not
+        // sum to the bill to the paisa, and the bar must still fill.
+        SizedBox(
+          height: 9,
+          child: Row(children: [
+            for (final (i, s) in shares.indexed) ...[
+              if (i > 0) const SizedBox(width: 3),
+              Expanded(
+                flex: s.amountMinor <= 0 ? 1 : s.amountMinor,
+                child: Opacity(
+                  opacity: s.uid == myUid && _disputed ? .55 : 1,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: s.uid == myUid
+                          ? AppColors.green
+                          : (i.isEven ? AppColors.greenSoft : const Color(0xFFC3D6C8)),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 13),
+        for (final s in shares) _participantRow(s),
+        const SizedBox(height: 11),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: _disputed ? AppColors.terracottaTintBg : AppColors.fill,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_outcome(othersTotal),
+                style: AppType.sans(12,
+                    height: 1.35,
+                    weight: FontWeight.w600,
+                    color: _disputed
+                        ? AppColors.terracottaText
+                        : AppColors.textPrimary)),
+            const SizedBox(height: 3),
+            Text(_outcomeSub(),
+                style: AppType.sans(10.5,
+                    height: 1.45, color: AppColors.textSecondary)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  /// How the split was made, in words that finish the header sentence.
+  String _methodLabel() => switch (expense.splitMethod) {
+        SplitMethod.equal => 'equally',
+        SplitMethod.exact => 'by exact amounts',
+        SplitMethod.ratio => 'by shares',
+      };
+
+  /// What this split means for the user, stated from the shares alone.
+  String _outcome(int othersTotal) {
+    if (_disputed) return 'You disputed your share';
+    if (iPaid) {
+      if (othersTotal == 0) return 'The whole bill is your share';
+      return '${_money(othersTotal)} of this bill is other people\'s shares';
+    }
+    return 'Your share is ${_money(_myShareMinor)}, paid by $payerName';
+  }
+
+  String _outcomeSub() {
+    if (_disputed) {
+      return 'It counts in nothing — not your spending, not the balance with '
+          '$payerName — until the dispute is withdrawn.';
+    }
+    if (iPaid) {
+      return 'Your account moved by the full bill, but only your own share '
+          'counts as your spending.';
+    }
+    return 'It counts as your spending even though no money left your accounts.';
+  }
+
+  Widget _participantRow(ParticipantShare s) {
+    final mine = s.uid == myUid;
+    final disputed = s.state == ShareState.disputed;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: mine
+          ? BoxDecoration(
+              color: AppColors.green.withValues(alpha: .06),
+              borderRadius: BorderRadius.circular(11),
+            )
+          : null,
+      child: Row(children: [
+        FriendAvatar(_name(s.uid), size: 26),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_name(s.uid),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.sans(12.5, weight: FontWeight.w500)),
+            Text(_note(s),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.sans(10.5, color: AppColors.textTertiary)),
+          ]),
+        ),
+        Text(_money(s.amountMinor),
+            style: AppType.sans(12.5,
+                    weight: FontWeight.w600,
+                    numeric: true,
+                    color: disputed
+                        ? AppColors.textSecondary
+                        : (mine ? AppColors.green : AppColors.textPrimary))
+                .copyWith(
+                    decoration:
+                        disputed ? TextDecoration.lineThrough : null)),
+      ]),
+    );
+  }
+
+  /// Only states that actually exist in the data: who paid, and whose share is
+  /// disputed. Per-share settlement is not recorded, so it is never implied.
+  String _note(ParticipantShare s) {
+    if (s.state == ShareState.disputed) {
+      return s.uid == myUid ? 'you disputed this' : 'disputed';
+    }
+    if (s.uid == expense.creatorId) return 'paid the bill';
+    return s.uid == myUid ? 'your share' : 'owes the payer';
   }
 }
 

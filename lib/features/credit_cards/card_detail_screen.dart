@@ -8,6 +8,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/ledger_repository.dart';
+import '../../data/firestore/shared_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/models/account.dart';
@@ -33,6 +34,7 @@ class CardDetailScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.watch(ledgerRepositoryProvider);
+    final splits = ref.watch(splitRowInfoProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
     final card = _card(repo);
 
@@ -161,8 +163,12 @@ class CardDetailScreen extends ConsumerWidget {
                         TransactionRow(
                           txns[i],
                           hidden: hidden,
-                          meta:
-                              '${repo.tagById(txns[i].tagId)?.name ?? txns[i].kind.label} · ${txns[i].source?.label ?? txns[i].destination?.label ?? ''}',
+                          split: splits[txns[i].sharedExpenseId],
+                          flag: transactionFlag(txns[i],
+                              split: splits[txns[i].sharedExpenseId]),
+                          meta: transactionMeta(
+                              txns[i], repo.tagById(txns[i].tagId)?.name,
+                              split: splits[txns[i].sharedExpenseId]),
                           onTap: () => context.push('/txn/${txns[i].id}'),
                           divider: i < txns.length - 1,
                         ),

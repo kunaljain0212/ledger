@@ -1,5 +1,6 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { setGlobalOptions } from "firebase-functions/v2";
 import { defineSecret } from "firebase-functions/params";
 import * as admin from "firebase-admin";
@@ -13,6 +14,18 @@ import {
   occurrenceKey,
   plannedOccurrences,
 } from "./recurrence";
+import {
+  Criteria,
+  TxnLike as SearchTxn,
+  decodeCursor,
+  derivedFields,
+  derivedUnchanged,
+  encodeCursor,
+  matches,
+  planNarrow,
+  pushableRange,
+  sortSpec,
+} from "./search";
 import {
   balanceDeltas,
   isStatementCutDay,
@@ -576,3 +589,155 @@ export const parseVoiceTransaction = onCall(
     return parsed;
   }
 );
+
+// ── Activity search (server-side filter, sort and paging) ──────────────────
+//
+// Before this, the Activity tab filtered and sorted the *loaded window* of
+// transactions — the newest 200, growing on scroll — so "highest amount first"
+// meant "highest of what happened to be loaded". These two functions move the
+// whole thing onto the database: the client sends criteria, the server ranks and
+// filters across every transaction and returns one page plus a cursor.
+//
+// See `search.ts` for the query plan (one indexable narrowing filter, the full
+// criteria re-applied in memory) and why it is shaped that way.
+
+/**
+ * Keeps each transaction's derived search fields current: prefix tokens, both
+ * account ids in one array, and the boolean flags that stand in for Firestore's
+ * unqueryable `!= null` checks.
+ *
+ * Writes back with `merge` and only the derived fields, so nothing the app owns
+ * is touched — and returns early when they already match, which is what stops
+ * the write from re-triggering this function forever.
+ */
+export const indexTransaction = onDocumentWritten(
+  "users/{uid}/transactions/{txnId}",
+  async (event) => {
+    const after = event.data?.after;
+    if (!after?.exists) return; // deleted: nothing left to index
+    const data = after.data() as SearchTxn;
+    const next = derivedFields(data);
+    if (derivedUnchanged(data, next)) return;
+    await after.ref.set(next, { merge: true });
+  }
+);
+
+/**
+ * Callable responses go out as plain JSON, where a Firestore `Timestamp` would
+ * arrive as `{_seconds, _nanoseconds}` — unparseable by the client's model. ISO
+ * strings survive the trip (`LedgerTransaction.fromMap` reads them).
+ */
+function jsonSafe(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    out[k] =
+      v instanceof admin.firestore.Timestamp ? v.toDate().toISOString() : v;
+  }
+  return out;
+}
+
+/** Documents one call may walk before giving up and flagging the page. */
+const MAX_SCAN = 2000;
+/** Documents fetched per round trip while filling a page. */
+const SCAN_CHUNK = 200;
+
+/**
+ * One page of Activity, filtered and sorted across the user's entire ledger.
+ *
+ * Input:  `Criteria` (see search.ts) — q, kind, tagId, tagIdsAny, accountId,
+ *         from, to, minMinor, maxMinor, uncategorized, recurring, split, sort,
+ *         cursor, limit.
+ * Output: `{ rows, nextCursor, degraded, scanned }`.
+ *
+ * `degraded` is true when the scan hit [MAX_SCAN] before filling the page: the
+ * rows returned are correct, but there may be more matches further down. It
+ * happens when the criteria are mostly residual — an amount range under date
+ * ordering, say — and the client says so rather than implying a complete list.
+ *
+ * Balance corrections are not in this collection (they live in
+ * `balanceAdjustments`, which the client already streams *in full*), so the app
+ * merges those in locally with the same predicate. Nothing here is windowed.
+ */
+export const searchTransactions = onCall(async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign-in required.");
+
+  const c = (req.data ?? {}) as Criteria;
+  const limit = Math.min(Math.max(Math.trunc(c.limit ?? 50), 1), 100);
+  const spec = sortSpec(c.sort);
+  const narrow = planNarrow(c);
+  const range = pushableRange(c, spec);
+  const dir: "asc" | "desc" = spec.desc ? "desc" : "asc";
+  const col = db.collection("users").doc(uid).collection("transactions");
+
+  const build = (afterValue?: unknown, afterId?: string) => {
+    let q: admin.firestore.Query = col.where("deleted", "==", false);
+    if (narrow) {
+      q = q.where(
+        narrow.field,
+        narrow.op as admin.firestore.WhereFilterOp,
+        narrow.value
+      );
+    }
+    if (range.from) q = q.where("date", ">=", range.from);
+    // Dates are stored as full ISO strings (`2026-07-25T00:00:00.000`), so the
+    // upper bound must run past end-of-day or same-day rows drop out.
+    if (range.to) q = q.where("date", "<=", `${range.to}T99`);
+    if (range.minMinor != null) q = q.where("amountMinor", ">=", range.minMinor);
+    if (range.maxMinor != null) q = q.where("amountMinor", "<=", range.maxMinor);
+    q = q
+      .orderBy(spec.field, dir)
+      // Second key makes the cursor stable when many rows share a sort value.
+      .orderBy(admin.firestore.FieldPath.documentId(), dir);
+    if (afterValue !== undefined && afterId) {
+      q = q.startAfter(afterValue, col.doc(afterId));
+    }
+    return q.limit(SCAN_CHUNK);
+  };
+
+  const start = decodeCursor(c.cursor);
+  let afterValue: unknown = start?.v;
+  let afterId: string | undefined = start?.id;
+  const rows: Record<string, unknown>[] = [];
+  let scanned = 0;
+  let exhausted = false;
+
+  while (rows.length < limit && scanned < MAX_SCAN) {
+    const snap = await build(afterValue, afterId).get();
+    if (snap.empty) {
+      exhausted = true;
+      break;
+    }
+    for (const doc of snap.docs) {
+      scanned++;
+      const data = doc.data() as SearchTxn;
+      afterValue = (data as Record<string, unknown>)[spec.field];
+      afterId = doc.id;
+      if (matches(data, c) && rows.length < limit) {
+        rows.push({ id: doc.id, ...jsonSafe(doc.data()) });
+      }
+    }
+    if (snap.size < SCAN_CHUNK) {
+      exhausted = true;
+      break;
+    }
+  }
+
+  // Only hand back a cursor when there is somewhere left to resume from.
+  const nextCursor =
+    exhausted || afterId === undefined || afterValue === undefined
+      ? null
+      : encodeCursor({ v: afterValue as string | number, id: afterId });
+
+  return {
+    rows,
+    nextCursor,
+    degraded: !exhausted && rows.length < limit,
+    scanned,
+  };
+});
+
+// Rows written before [indexTransaction] existed carry no derived fields, and a
+// trigger cannot reach into the past. That backfill is `src/reindex.ts`, run from
+// the CLI (`npm run reindex`) — a migration for an operator, not a button in the
+// app, and it covers every user rather than whoever is signed in.

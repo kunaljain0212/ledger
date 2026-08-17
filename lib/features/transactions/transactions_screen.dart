@@ -9,7 +9,9 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
+import '../../data/activity_results.dart';
 import '../../data/firestore/shared_providers.dart';
+import '../../data/firestore/transaction_search.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
@@ -34,6 +36,10 @@ class ActivityViewRequest {
   final Set<String?>? tagIds;
   final String? tagLabel;
 }
+
+/// Group key for the single flat run used by the amount sorts — never a real
+/// calendar day, so it can't collide with one.
+final _flatGroupKey = DateTime.fromMillisecondsSinceEpoch(0);
 
 /// Advanced filters chosen in the filter sheet. Null/false fields are inactive.
 class _TxnFilters {
@@ -125,7 +131,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   late String? _linkedTagLabel = widget.request.tagLabel;
   bool _searching = false;
   String _query = '';
-  bool _oldestFirst = false;
+  TxnSort _sort = TxnSort.newest;
   _TxnFilters _adv = const _TxnFilters();
   final _searchCtrl = TextEditingController();
 
@@ -198,10 +204,69 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     return '${d.day} ${months[d.month - 1]}$year';
   }
 
-  /// Loads the next page of older transactions when the list nears its end.
+  /// The filters, sort and search as the server understands them.
+  ///
+  /// Tag *names* are resolved here, not indexed server-side: the repository holds
+  /// every tag synchronously, so a rename can never leave a stale name in the
+  /// search index.
+  TxnCriteria _criteria(LedgerRepository repo) {
+    final q = _query.trim();
+    final needle = q.toLowerCase();
+    final linked = _linkedTagIds;
+    return TxnCriteria(
+      q: q,
+      kind: switch (_filter) {
+        'Expenses' => 'expense',
+        'Income' => 'income',
+        'Split' => 'split',
+        'Transfers' => 'transfer',
+        'Refunds' => 'refund',
+        'Settlements' => 'settlement',
+        'Adjustments' => 'adjustment',
+        _ => null,
+      },
+      tagId: _adv.tagId,
+      tagIdsAny: q.isEmpty
+          ? const []
+          : [
+              for (final tag in repo.tags)
+                if (tag.name.toLowerCase().contains(needle)) tag.id,
+            ],
+      // The Insights hand-off can carry several tags at once (its "Other" row),
+      // and a null id there means uncategorized.
+      tagIdsIn: linked == null
+          ? const []
+          : [for (final id in linked) ?id],
+      untaggedIn: linked != null && linked.contains(null),
+      accountId: _adv.accountId,
+      from: _adv.range == null ? null : _isoDay(_adv.range!.start),
+      to: _adv.range == null ? null : _isoDay(_adv.range!.end),
+      minMinor: _adv.minMinor,
+      maxMinor: _adv.maxMinor,
+      uncategorized: _adv.uncategorizedOnly,
+      recurring: _adv.recurringOnly,
+      split: _adv.sharedOnly,
+      sort: _sort,
+    );
+  }
+
+  static String _isoDay(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  /// Loads the next page when the list nears its end — from the server when the
+  /// results are server-ranked, otherwise by widening the streamed window.
   bool _onScroll(ScrollNotification n, LedgerRepository repo) {
-    if (!repo.hasMoreTransactions) return false;
     if (n.metrics.pixels < n.metrics.maxScrollExtent - 400) return false;
+    final results = ref.read(activityResultsProvider);
+    if (!results.local) {
+      if (results.hasMore && !results.loadingMore) {
+        ref.read(activityResultsProvider.notifier).loadMore();
+      }
+      return false;
+    }
+    if (!repo.hasMoreTransactions) return false;
     final count = repo.transactions.length;
     if (count == _requestedAtCount) return false; // already asked at this size
     _requestedAtCount = count;
@@ -210,7 +275,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   }
 
   Future<void> _openFilterSheet(LedgerRepository repo) async {
-    final result = await showModalBottomSheet<(_TxnFilters, bool)>(
+    final result = await showModalBottomSheet<(_TxnFilters, TxnSort)>(
       context: context,
       backgroundColor: AppColors.canvas,
       isScrollControlled: true,
@@ -218,14 +283,14 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.sheet))),
       builder: (ctx) => _FilterSheet(
         initial: _adv,
-        oldestFirst: _oldestFirst,
+        sort: _sort,
         repo: repo,
       ),
     );
     if (result != null) {
       setState(() {
         _adv = result.$1;
-        _oldestFirst = result.$2;
+        _sort = result.$2;
       });
     }
   }
@@ -329,22 +394,59 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   Widget build(BuildContext context) {
     final repo = ref.watch(ledgerRepositoryProvider);
     final hidden = ref.watch(hiddenBalanceProvider);
-    final payerNames = ref.watch(sharedPayerNamesProvider);
-    final all = [
-      for (final t in repo.transactions)
-        if (_matchesKind(t) &&
-            _matchesQuery(t, repo.tagById(t.tagId)?.name) &&
-            _matchesAdvanced(t))
-          t,
-    ];
-    final txns = _oldestFirst ? all.reversed.toList() : all;
+    final splits = ref.watch(splitRowInfoProvider);
+    // Filtering, sorting and paging run on the server (`searchTransactions`), so
+    // "highest amount first" ranks the whole ledger and not just what has been
+    // streamed. `sync` is a no-op when the criteria are unchanged, which is what
+    // makes it safe to call from build.
+    final criteria = _criteria(repo);
+    ref.read(activityResultsProvider.notifier).sync(criteria);
+    final results = ref.watch(activityResultsProvider);
 
-    // Group by actual calendar date, preserving date order.
+    final List<LedgerTransaction> txns;
+    if (results.local) {
+      // No server to ask (signed out, callable not deployed, offline): filter the
+      // streamed window in-app, as this screen always did.
+      final all = [
+        for (final t in repo.transactions)
+          if (_matchesKind(t) &&
+              _matchesQuery(t, repo.tagById(t.tagId)?.name) &&
+              _matchesAdvanced(t))
+            t,
+      ];
+      // `repo.transactions` arrives newest-first, so date order is a reversal;
+      // amount order sorts on the figure the row actually shows.
+      txns = switch (_sort) {
+        TxnSort.newest => all,
+        TxnSort.oldest => all.reversed.toList(),
+        TxnSort.highest => [...all]
+          ..sort((a, b) => b.amountMinor.compareTo(a.amountMinor)),
+        TxnSort.lowest => [...all]
+          ..sort((a, b) => a.amountMinor.compareTo(b.amountMinor)),
+      };
+    } else {
+      // Balance corrections are not transaction documents (they live in
+      // `balanceAdjustments`, streamed in full rather than windowed), so they are
+      // merged in here against the same criteria instead of being queried.
+      txns = [
+        ...results.rows,
+        for (final t in repo.transactions)
+          if (t.id.startsWith('adj_') && correctionMatches(t, criteria)) t,
+      ];
+      sortLikeServer(txns, _sort);
+    }
+
+    // Group by actual calendar date, preserving date order. Amount order is one
+    // flat group instead: day headers would cut the ranking into fragments.
     final groups = <DateTime, List<LedgerTransaction>>{};
-    for (final t in txns) {
-      groups
-          .putIfAbsent(DateTime(t.date.year, t.date.month, t.date.day), () => [])
-          .add(t);
+    if (_sort.byAmount) {
+      if (txns.isNotEmpty) groups[_flatGroupKey] = txns;
+    } else {
+      for (final t in txns) {
+        groups
+            .putIfAbsent(DateTime(t.date.year, t.date.month, t.date.day), () => [])
+            .add(t);
+      }
     }
 
     // Header in/out totals (analytics: exclude transfers, adjustments &
@@ -372,6 +474,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             if (ref.read(sharedUserProvider) != null) {
               await refreshSharedLedger(ref);
             }
+            await ref.read(activityResultsProvider.notifier).refresh();
           },
           child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -468,7 +571,12 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             for (final entry in groups.entries) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(Insets.xl, 0, Insets.xl, 8),
-                child: _DayHeader(label: _dayLabel(entry.key), txns: entry.value, hidden: hidden),
+                child: _DayHeader(
+                    label: _sort.byAmount
+                        ? '${_sort.label} · ${entry.value.length}'
+                        : _dayLabel(entry.key),
+                    txns: entry.value,
+                    hidden: hidden),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -490,11 +598,13 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                         child: TransactionRow(
                           entry.value[i],
                           hidden: hidden,
+                          split: splits[entry.value[i].sharedExpenseId],
                           flag: transactionFlag(entry.value[i],
-                              payerNames: payerNames),
+                              split: splits[entry.value[i].sharedExpenseId]),
                           onTap: () => context.push('/txn/${entry.value[i].id}'),
                           meta: transactionMeta(
-                              entry.value[i], repo.tagById(entry.value[i].tagId)?.name),
+                              entry.value[i], repo.tagById(entry.value[i].tagId)?.name,
+                              split: splits[entry.value[i].sharedExpenseId]),
                           divider: i < entry.value.length - 1,
                         ),
                       ),
@@ -503,7 +613,30 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               ),
               const SizedBox(height: 16),
             ],
-            if (repo.hasMoreTransactions) const _PaginationSpinner(),
+            if (results.local
+                ? repo.hasMoreTransactions
+                : results.hasMore || results.loadingMore)
+              const _PaginationSpinner(),
+            if (!results.local && results.degraded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Insets.xl, 4, Insets.xl, 0),
+                child: Text(
+                    'These filters can\'t be narrowed by the database, so the '
+                    'search stopped early. Everything shown matches; there may '
+                    'be older matches further back.',
+                    style: AppType.sans(11,
+                        height: 1.5, color: AppColors.textTertiary)),
+              ),
+            if (results.local && ref.watch(authUidProvider) != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Insets.xl, 4, Insets.xl, 0),
+                child: Text(
+                    'Filtering the transactions loaded on this device — the '
+                    'search service is unreachable, so results stop at what has '
+                    'been downloaded.',
+                    style: AppType.sans(11,
+                        height: 1.5, color: AppColors.textTertiary)),
+              ),
           ],
           ),
         ),
@@ -911,11 +1044,11 @@ class _RemovableChip extends StatelessWidget {
 }
 
 /// Bottom sheet with sort order + advanced filters. Pops
-/// `(_TxnFilters, oldestFirst)` on Apply, or null when dismissed.
+/// `(_TxnFilters, TxnSort)` on Apply, or null when dismissed.
 class _FilterSheet extends StatefulWidget {
-  const _FilterSheet({required this.initial, required this.oldestFirst, required this.repo});
+  const _FilterSheet({required this.initial, required this.sort, required this.repo});
   final _TxnFilters initial;
-  final bool oldestFirst;
+  final TxnSort sort;
   final LedgerRepository repo;
 
   @override
@@ -926,7 +1059,7 @@ class _FilterSheetState extends State<_FilterSheet> {
   late DateTimeRange? _range = widget.initial.range;
   late String? _accountId = widget.initial.accountId;
   late String? _tagId = widget.initial.tagId;
-  late bool _oldestFirst = widget.oldestFirst;
+  late TxnSort _sort = widget.sort;
   late bool _uncategorizedOnly = widget.initial.uncategorizedOnly;
   late bool _recurringOnly = widget.initial.recurringOnly;
   late bool _sharedOnly = widget.initial.sharedOnly;
@@ -1005,7 +1138,7 @@ class _FilterSheetState extends State<_FilterSheet> {
         recurringOnly: _recurringOnly,
         sharedOnly: _sharedOnly,
       ),
-      _oldestFirst,
+      _sort,
     ));
   }
 
@@ -1066,14 +1199,11 @@ class _FilterSheetState extends State<_FilterSheet> {
                 ]),
                 const SizedBox(height: 10),
                 Text('SORT', style: AppType.overline),
-                _SortOption(
-                    label: 'Newest first',
-                    selected: !_oldestFirst,
-                    onTap: () => setState(() => _oldestFirst = false)),
-                _SortOption(
-                    label: 'Oldest first',
-                    selected: _oldestFirst,
-                    onTap: () => setState(() => _oldestFirst = true)),
+                for (final s in TxnSort.values)
+                  _SortOption(
+                      label: s.label,
+                      selected: _sort == s,
+                      onTap: () => setState(() => _sort = s)),
                 const SizedBox(height: 8),
                 Text('FILTERS', style: AppType.overline),
                 const SizedBox(height: 8),

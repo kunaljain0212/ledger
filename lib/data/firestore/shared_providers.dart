@@ -139,23 +139,61 @@ final sharedLedgerProvider =
   return ledger;
 });
 
-/// Who paid each shared expense, keyed by shared-expense id: `'You'` when the
-/// signed-in user created it, otherwise the friend's display name. Used by the
-/// transaction lists to say *whose* split a row is without opening it.
+/// What a transaction list row needs to describe a split without opening it:
+/// who paid, how many ways, the full bill and this user's own share.
+class SplitRowInfo {
+  const SplitRowInfo({
+    required this.payerName,
+    required this.iPaid,
+    required this.ways,
+    required this.billTotalMinor,
+    required this.myShareMinor,
+    required this.currency,
+    required this.myShareDisputed,
+  });
+
+  /// Display name of the payer, or `'You'`.
+  final String payerName;
+  final bool iPaid;
+
+  /// How many participants the bill is split between.
+  final int ways;
+  final int billTotalMinor;
+  final int myShareMinor;
+  final String currency;
+  final bool myShareDisputed;
+
+  /// The payer's first name — row meta and outcome copy stay short.
+  String get payerFirstName =>
+      iPaid ? 'you' : payerName.split(' ').first;
+}
+
+/// Split descriptors keyed by shared-expense id. Used by the transaction lists
+/// and the detail screen so a split row can state whose it is, how it divides
+/// and what part of it is this user's.
 ///
 /// Empty while the shared ledger is still loading (or the user has no Friends
-/// identity) — callers fall back to the neutral "Shared" label rather than
-/// flashing a name that might change.
-final sharedPayerNamesProvider = Provider.autoDispose<Map<String, String>>((ref) {
+/// identity) — a row still shows the split glyph from its own transaction, and
+/// fills in these figures when the pull lands.
+final splitRowInfoProvider = Provider.autoDispose<Map<String, SplitRowInfo>>((ref) {
   final me = ref.watch(sharedUserProvider);
   final ledger = ref.watch(sharedLedgerProvider).valueOrNull;
   if (me == null || ledger == null) return const {};
   final byConnection = {for (final c in ledger.connections) c.id: c};
   return {
     for (final e in ledger.expenses)
-      e.id: e.creatorId == me.uid
-          ? 'You'
-          // The creator is the payer (see SharedWriter.createSharedExpense).
-          : (byConnection[e.connectionId]?.displayName(e.creatorId) ?? 'Friend'),
+      e.id: SplitRowInfo(
+        // The creator is the payer (see SharedWriter.createSharedExpense).
+        payerName: e.creatorId == me.uid
+            ? 'You'
+            : (byConnection[e.connectionId]?.displayName(e.creatorId) ??
+                'Friend'),
+        iPaid: e.creatorId == me.uid,
+        ways: e.shares.length,
+        billTotalMinor: e.totalMinor,
+        myShareMinor: e.shareFor(me.uid)?.amountMinor ?? 0,
+        currency: e.currency,
+        myShareDisputed: e.shareFor(me.uid)?.state == ShareState.disputed,
+      ),
   };
 });

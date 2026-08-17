@@ -784,7 +784,7 @@ class _Recent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final payerNames = ref.watch(sharedPayerNamesProvider);
+    final splits = ref.watch(splitRowInfoProvider);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -798,9 +798,12 @@ class _Recent extends ConsumerWidget {
                 transactions[i],
                 hidden: hidden,
                 onTap: () => context.push('/txn/${transactions[i].id}'),
-                flag: transactionFlag(transactions[i], payerNames: payerNames),
+                split: splits[transactions[i].sharedExpenseId],
+                flag: transactionFlag(transactions[i],
+                    split: splits[transactions[i].sharedExpenseId]),
                 meta: transactionMeta(
-                    transactions[i], repo.tagById(transactions[i].tagId)?.name),
+                    transactions[i], repo.tagById(transactions[i].tagId)?.name,
+                    split: splits[transactions[i].sharedExpenseId]),
                 divider: i < transactions.length - 1,
               ),
           ]),
