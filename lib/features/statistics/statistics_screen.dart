@@ -101,30 +101,26 @@ class StatisticsScreen extends ConsumerWidget {
               if (stats.tagSpends.isEmpty)
                 const _EmptyNote('No spending recorded this month yet.')
               else
-                SurfaceCard(
-                  padding: const EdgeInsets.all(15),
-                  child: Column(children: [
-                    for (final b in stats.tagSpends) ...[
-                      _TagBar(
-                          label: b.label,
-                          amount: b.minor,
-                          total: stats.spendTotalMinor,
-                          maxVal: maxTag,
-                          hidden: hidden,
-                          color: Color(b.colorArgb),
-                          onTap: () => onOpenActivity?.call(ActivityViewRequest(
-                              tagIds: b.tagIds, tagLabel: b.label))),
-                      if (b != stats.tagSpends.last) const SizedBox(height: 13),
-                    ],
-                  ]),
-                ),
+                _TagSpendCard(
+                    tags: stats.tagSpends,
+                    total: stats.spendTotalMinor,
+                    maxVal: maxTag,
+                    hidden: hidden,
+                    onOpenActivity: onOpenActivity),
               const SizedBox(height: 9),
               Text(
-                'Transfers and balance corrections are excluded. Card purchases count on the purchase date; card payments are transfers and are not counted again.',
+                'Percentage changes compare with the equally long period before this one. Transfers and balance corrections are excluded. Card purchases count on the purchase date; card payments are transfers and are not counted again.',
                 style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
               ),
             ]),
           ),
+          if (stats.upcoming.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: _StillToCome(stats: stats, hidden: hidden),
+            ),
+          ],
           const SizedBox(height: 22),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -686,21 +682,238 @@ class _MiniCard extends StatelessWidget {
   }
 }
 
+/// The spending-by-tag card. Shows the top [Statistics.topTagCount] tags and
+/// folds the tail into an "Other" row that expands into the exact per-tag
+/// breakdown — as the tail grows it stays inspectable instead of opaque.
+class _TagSpendCard extends StatefulWidget {
+  const _TagSpendCard({
+    required this.tags,
+    required this.total,
+    required this.maxVal,
+    required this.hidden,
+    required this.onOpenActivity,
+  });
+
+  final List<TagSpend> tags;
+  final int total;
+  final int maxVal;
+  final bool hidden;
+  final ValueChanged<ActivityViewRequest>? onOpenActivity;
+
+  @override
+  State<_TagSpendCard> createState() => _TagSpendCardState();
+}
+
+class _TagSpendCardState extends State<_TagSpendCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tags = widget.tags;
+    final rest = tags.skip(Statistics.topTagCount).toList();
+    final shown = _expanded ? tags : tags.take(Statistics.topTagCount).toList();
+
+    Widget bar(TagSpend b) => _TagBar(
+        label: b.label,
+        amount: b.minor,
+        prevAmount: b.prevMinor,
+        total: widget.total,
+        maxVal: widget.maxVal,
+        hidden: widget.hidden,
+        color: Color(b.colorArgb),
+        onTap: () => widget.onOpenActivity
+            ?.call(ActivityViewRequest(tagIds: b.tagIds, tagLabel: b.label)));
+
+    return SurfaceCard(
+      padding: const EdgeInsets.all(15),
+      child: Column(children: [
+        for (final b in shown) ...[
+          bar(b),
+          if (b != shown.last || rest.isNotEmpty) const SizedBox(height: 13),
+        ],
+        if (rest.isEmpty)
+          const SizedBox.shrink()
+        else if (_expanded)
+          Semantics(
+            button: true,
+            label: 'Show less',
+            child: InkWell(
+              key: const Key('statsTagCollapse'),
+              onTap: () => setState(() => _expanded = false),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Text('Show less',
+                      style: AppType.sans(12.5,
+                          weight: FontWeight.w500, color: AppColors.textSecondary)),
+                  const SizedBox(width: 2),
+                  const Icon(Icons.keyboard_arrow_up_rounded,
+                      size: 18, color: AppColors.textTertiary),
+                ]),
+              ),
+            ),
+          )
+        else
+          Semantics(
+            button: true,
+            label: 'Other, ${rest.length} tags. Show the per-tag breakdown.',
+            // The bar itself carries the amount; the label adds the action.
+            child: _TagBar(
+              key: const Key('statsTagExpand'),
+              label: 'Other · ${rest.length} ${rest.length == 1 ? 'tag' : 'tags'}',
+              amount: rest.fold(0, (s, t) => s + t.minor),
+              total: widget.total,
+              maxVal: widget.maxVal,
+              hidden: widget.hidden,
+              color: const Color(Statistics.otherColorArgb),
+              chevron: Icons.keyboard_arrow_down_rounded,
+              onTap: () => setState(() => _expanded = true),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+const _monthAbbr = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// Recurring expenses already committed for the rest of the window — spending
+/// that will land whether or not anything else is bought. Amounts are this
+/// user's share; a rule split with a friend counts its share only.
+class _StillToCome extends StatelessWidget {
+  const _StillToCome({required this.stats, required this.hidden});
+  final Statistics stats;
+  final bool hidden;
+
+  @override
+  Widget build(BuildContext context) {
+    final upcoming = stats.upcoming;
+    final shown = upcoming.take(3).toList();
+    final total = stats.upcomingTotalMinor;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SectionHeader('Still to come',
+          trailing: hidden
+              ? MoneyFormatter.hiddenMask
+              : MoneyFormatter.magnitude(Money(total))),
+      SurfaceCard(
+        clip: true,
+        padding: EdgeInsets.zero,
+        child: Column(children: [
+          for (final (i, u) in shown.indexed)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: i < shown.length - 1
+                  ? const BoxDecoration(
+                      border: Border(bottom: BorderSide(color: AppColors.hairline)))
+                  : null,
+              child: Row(children: [
+                SizedBox(
+                  width: 52,
+                  child: Text('${u.date.day} ${_monthAbbr[u.date.month - 1]}',
+                      style: AppType.sans(11.5,
+                          weight: FontWeight.w500,
+                          color: AppColors.textTertiary,
+                          numeric: true)),
+                ),
+                Expanded(
+                  child: Text(u.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.sans(13, weight: FontWeight.w500)),
+                ),
+                MoneyText(Money(u.minor),
+                    sign: SignMode.none, hidden: hidden, style: AppType.amount),
+              ]),
+            ),
+          InkWell(
+            key: const Key('statsUpcomingAll'),
+            onTap: () => context.push('/recurring'),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: const BoxDecoration(
+                  border: Border(top: BorderSide(color: AppColors.hairline))),
+              child: Text(
+                  upcoming.length > shown.length
+                      ? '${upcoming.length - shown.length} more · view all recurring'
+                      : 'View all recurring',
+                  style: AppType.sans(12,
+                      weight: FontWeight.w500, color: AppColors.textSecondary)),
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 9),
+      Text(
+        'Recurring expenses due before this period ends that are not in the ledger yet — a date already past means the entry has not been generated yet. Shared rules count your share.',
+        style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
+      ),
+    ]);
+  }
+}
+
+/// A tag's change against the previous period: `+40%` / `−12%`, or `new` when
+/// the tag had no spend to compare against. The sign carries the meaning, so
+/// colour is never the only signal.
+class _DeltaChip extends StatelessWidget {
+  const _DeltaChip(this.amount, this.prevAmount);
+  final int amount;
+  final int prevAmount;
+
+  @override
+  Widget build(BuildContext context) {
+    if (prevAmount <= 0) {
+      return _label('new', AppColors.textTertiary, 'new this period');
+    }
+    final pct = ((amount - prevAmount) / prevAmount * 100).round();
+    if (pct == 0) return const SizedBox.shrink();
+    final up = pct > 0;
+    return _label(
+      '${up ? '+' : '−'}${pct.abs()}%',
+      up ? AppColors.terracottaText : AppColors.green,
+      '${up ? 'up' : 'down'} ${pct.abs()} percent versus the previous period',
+    );
+  }
+
+  Widget _label(String text, Color color, String semantics) => Padding(
+        padding: const EdgeInsets.only(left: 5),
+        child: Semantics(
+          label: semantics,
+          excludeSemantics: true,
+          child: Text(text,
+              style: AppType.sans(11,
+                  weight: FontWeight.w600, color: color, numeric: true)),
+        ),
+      );
+}
+
 class _TagBar extends StatelessWidget {
   const _TagBar(
-      {required this.label,
+      {super.key,
+      required this.label,
       required this.amount,
       required this.total,
       required this.maxVal,
       required this.hidden,
       required this.color,
+      this.prevAmount,
+      this.chevron,
       this.onTap});
   final String label;
   final int amount;
+
+  /// The same tag in the previous period, for the change chip. Null on the
+  /// synthesized Other row — an aggregate-vs-aggregate change is noise.
+  final int? prevAmount;
   final int total;
   final int maxVal;
   final bool hidden;
   final Color color;
+  final IconData? chevron;
   final VoidCallback? onTap;
 
   @override
@@ -714,13 +927,29 @@ class _TagBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
         children: [
-          Expanded(child: Text(label, style: AppType.sans(12.5, weight: FontWeight.w500))),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.sans(12.5, weight: FontWeight.w500)),
+                ),
+                if (prevAmount != null) _DeltaChip(amount, prevAmount!),
+              ],
+            ),
+          ),
           MoneyText(Money(amount),
               sign: SignMode.none,
               hidden: hidden,
               style: AppType.sans(12.5, weight: FontWeight.w500, numeric: true)),
           const SizedBox(width: 4),
           Text('· $pct%', style: AppType.sans(12.5, color: AppColors.textTertiary, numeric: true)),
+          if (chevron != null)
+            Icon(chevron, size: 18, color: AppColors.textTertiary),
         ],
       ),
       const SizedBox(height: 5),

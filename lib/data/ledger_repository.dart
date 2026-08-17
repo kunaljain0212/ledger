@@ -5,7 +5,8 @@ import '../domain/models/card_statement.dart';
 import '../domain/models/ledger_transaction.dart';
 import '../domain/models/recurring_rule.dart';
 import '../domain/models/tag.dart';
-import '../domain/recurrence.dart' show recurrenceToday;
+import '../domain/recurrence.dart'
+    show dateOnly, kMaxCatchupOccurrences, nextOccurrence, recurrenceToday;
 import 'firestore/transaction_writer.dart' show TransactionWriter;
 import 'ledger_data.dart';
 
@@ -254,13 +255,47 @@ class NetWorthSummary {
   }
 }
 
+/// Net spend per tag id (expenses − refunds) for [txns]. Untagged entries land
+/// under `_uncat`. Shared expenses count the user's own share only.
+Map<String, int> _spendByTag(Iterable<LedgerTransaction> txns) {
+  final byTag = <String, int>{};
+  for (final t in txns) {
+    if (t.kind == TransactionKind.expense) {
+      byTag.update(t.tagId ?? '_uncat', (v) => v + t.analyticsMinor,
+          ifAbsent: () => t.analyticsMinor);
+    } else if (t.kind == TransactionKind.refund) {
+      byTag.update(t.tagId ?? '_uncat', (v) => v - t.amountMinor,
+          ifAbsent: () => -t.amountMinor);
+    }
+  }
+  return byTag;
+}
+
 /// A ranked spending slice for the statistics tag breakdown.
 class TagSpend {
-  const TagSpend(this.label, this.minor, this.colorArgb, this.tagIds);
+  const TagSpend(this.label, this.minor, this.colorArgb, this.tagIds,
+      {this.prevMinor = 0});
   final String label;
   final int minor;
   final int colorArgb;
   final Set<String?> tagIds;
+
+  /// The same tag's spend in the window immediately before this one (0 when the
+  /// tag is new), so a row can show whether it is drifting up or down.
+  final int prevMinor;
+}
+
+/// A recurring expense occurrence that is committed but not yet recorded —
+/// one row of the "still to come" projection.
+class UpcomingCharge {
+  const UpcomingCharge(this.ruleId, this.title, this.date, this.minor);
+  final String ruleId;
+  final String title;
+  final DateTime date;
+
+  /// This user's share of the occurrence (see [Statistics.from] for how split
+  /// rules are apportioned).
+  final int minor;
 }
 
 /// One month's in/out totals for the income-vs-spending chart.
@@ -285,6 +320,7 @@ class Statistics {
     required this.daysRecorded,
     required this.cardUtilPct,
     required this.cardLimitMinor,
+    this.upcoming = const [],
     this.periodLabel = 'This month',
   });
 
@@ -297,21 +333,35 @@ class Statistics {
   final int cardUtilPct;
   final int cardLimitMinor;
 
+  /// Recurring expense occurrences still due between today and the end of the
+  /// window, soonest first — spend that is already committed.
+  final List<UpcomingCharge> upcoming;
+
   /// Human label for the selected window ("This month", "6 months", …).
   final String periodLabel;
 
   int get spendTotalMinor =>
       tagSpends.fold(0, (s, t) => s + t.minor);
 
+  int get upcomingTotalMinor => upcoming.fold(0, (s, u) => s + u.minor);
+
   static const _palette = [
     0xFF1F5D3F, 0xFF2A4A7C, 0xFF8A5A12, 0xFF6B3F6B, 0xFF31558A, 0xFF9C4630,
   ];
+
+  /// How many ranked tags the spending card shows before folding the tail into
+  /// the expandable "Other" row.
+  static const topTagCount = 5;
+
+  /// Neutral grey for tags below the fold and for the Other row itself.
+  static const otherColorArgb = 0xFF8A8D84;
 
   factory Statistics.from(
     LedgerRepository repo, {
     required DateTime month,
     DateTime? startMonth,
     String periodLabel = 'This month',
+    DateTime? now,
   }) {
     final lo = NetWorthSummary.monthIndex(startMonth ?? month);
     final hi = NetWorthSummary.monthIndex(month);
@@ -322,42 +372,34 @@ class Statistics {
       return ym >= lo && ym <= hi;
     }).toList();
 
-    // Spending by tag (expenses − refunds per tag), ranked, small tags → Other.
-    final byTag = <String, int>{};
-    for (final t in inMonth) {
-      if (t.kind == TransactionKind.expense) {
-        byTag.update(t.tagId ?? '_uncat', (v) => v + t.analyticsMinor,
-            ifAbsent: () => t.analyticsMinor);
-      } else if (t.kind == TransactionKind.refund) {
-        byTag.update(t.tagId ?? '_uncat', (v) => v - t.amountMinor,
-            ifAbsent: () => -t.amountMinor);
-      }
-    }
+    // Spending by tag (expenses − refunds per tag), ranked. Every tag is
+    // returned; the screen shows the top few and folds the tail into an
+    // expandable "Other" row, so the tail is always inspectable.
+    final byTag = _spendByTag(inMonth);
+    // The equally long window immediately before this one, for the per-tag
+    // change. A tag missing here is new, not down 100%.
+    final span = hi - lo + 1;
+    final prevByTag = _spendByTag(repo.transactions.where((t) {
+      final ym = NetWorthSummary.monthIndex(t.date);
+      return ym >= lo - span && ym <= hi - span;
+    }));
     final ranked = byTag.entries
         .where((e) => e.value > 0)
         .toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final tagSpends = <TagSpend>[];
-    var otherTotal = 0, otherCount = 0;
-    final otherTagIds = <String?>{};
-    for (var i = 0; i < ranked.length; i++) {
-      if (i < 5) {
-        final label = ranked[i].key == '_uncat'
-            ? 'Uncategorized'
-            : (repo.tagById(ranked[i].key)?.name ?? 'Uncategorized');
-        tagSpends.add(TagSpend(label, ranked[i].value,
-            _palette[i % _palette.length],
-            {ranked[i].key == '_uncat' ? null : ranked[i].key}));
-      } else {
-        otherTotal += ranked[i].value;
-        otherCount++;
-        otherTagIds.add(ranked[i].key == '_uncat' ? null : ranked[i].key);
-      }
-    }
-    if (otherCount > 0) {
-      tagSpends.add(TagSpend(
-          'Other · $otherCount tags', otherTotal, 0xFF8A8D84, otherTagIds));
-    }
+    final tagSpends = [
+      for (final (i, e) in ranked.indexed)
+        TagSpend(
+            e.key == '_uncat'
+                ? 'Uncategorized'
+                : (repo.tagById(e.key)?.name ?? 'Uncategorized'),
+            e.value,
+            // Ranks below the fold share the neutral grey the Other row uses —
+            // reusing palette hues would read as a repeat of a top tag.
+            i < topTagCount ? _palette[i] : otherColorArgb,
+            {e.key == '_uncat' ? null : e.key},
+            prevMinor: prevByTag[e.key] ?? 0),
+    ];
 
     // Income vs spending for the trailing 6 months.
     final months = <MonthFlow>[];
@@ -380,7 +422,7 @@ class Statistics {
 
     // Average daily spend over elapsed calendar days in the window (up to
     // today for the current month), not just days with a recorded transaction.
-    final today = recurrenceToday();
+    final today = recurrenceToday(now);
     final winStart = DateTime((startMonth ?? month).year, (startMonth ?? month).month);
     final winEnd = DateTime(month.year, month.month + 1, 0); // last day of hi month
     final effEnd = winEnd.isAfter(today) ? today : winEnd;
@@ -402,6 +444,33 @@ class Statistics {
     }
     final util = cardLimit == 0 ? 0 : (cardOutstanding / cardLimit * 100).round();
 
+    // Committed spend: recurring expense occurrences still due between today
+    // and the end of the window. Occurrences dated before today are included
+    // too — a rule whose next date has passed hasn't been generated yet, so it
+    // is still money owed, not money spent.
+    final upcoming = <UpcomingCharge>[];
+    for (final r in repo.recurringRules) {
+      if (r.kind != TransactionKind.expense) continue;
+      if (r.state == RecurringState.paused || r.state == RecurringState.ended) {
+        continue;
+      }
+      // ponytail: non-equal splits (percent/exact) are apportioned as equal
+      // because the split share needs the signed-in uid, which this pure
+      // derivation has no access to. Thread the uid in if precision matters.
+      final share = r.splitParticipants.isEmpty
+          ? r.amountMinor
+          : r.amountMinor ~/ r.splitParticipants.length;
+      var cursor = dateOnly(r.nextOccurrence);
+      var guard = 0;
+      while (!cursor.isAfter(winEnd) && guard < kMaxCatchupOccurrences) {
+        if (r.endDate != null && cursor.isAfter(dateOnly(r.endDate!))) break;
+        upcoming.add(UpcomingCharge(r.id, r.title, cursor, share));
+        cursor = nextOccurrence(cursor, r.interval, r.anchorDay);
+        guard++;
+      }
+    }
+    upcoming.sort((a, b) => a.date.compareTo(b.date));
+
     return Statistics(
       summary: summary,
       tagSpends: tagSpends,
@@ -411,6 +480,7 @@ class Statistics {
       daysRecorded: daysRecorded,
       cardUtilPct: util,
       cardLimitMinor: cardLimit,
+      upcoming: upcoming,
       periodLabel: periodLabel,
     );
   }

@@ -7,6 +7,8 @@ import 'package:ledger/data/ledger_repository.dart';
 import 'package:ledger/data/providers.dart';
 import 'package:ledger/domain/enums.dart';
 import 'package:ledger/domain/models/ledger_transaction.dart';
+import 'package:ledger/domain/models/recurring_rule.dart';
+import 'package:ledger/domain/models/tag.dart';
 import 'package:ledger/features/statistics/statistics_screen.dart';
 import 'package:ledger/widgets/money_text.dart';
 
@@ -143,5 +145,146 @@ void main() {
     final amount = tester.widget<MoneyText>(
         find.byKey(const Key('largestExpenseAmount_shared-rent')));
     expect(amount.money.minorUnits, 1300000);
+  });
+
+  testWidgets('Other row expands into the exact per-tag breakdown',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 2600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: const [],
+      subAccounts: const [],
+      tags: [for (var i = 1; i <= 7; i++) Tag(id: 't$i', name: 'Tag $i')],
+      transactions: [
+        for (var i = 1; i <= 7; i++)
+          LedgerTransaction(
+              id: 'e$i',
+              kind: TransactionKind.expense,
+              title: 'e$i',
+              amountMinor: (800 - i * 100) * 100,
+              date: currentMonth,
+              tagId: 't$i'),
+      ],
+    ));
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [ledgerRepositoryProvider.overrideWithValue(repo)],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: StatisticsScreen()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Collapsed: top 5 tags plus the fold row; the tail is not listed.
+    expect(find.text('Tag 5'), findsOneWidget);
+    expect(find.text('Tag 6'), findsNothing);
+    expect(find.text('Other · 2 tags'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('statsTagExpand')));
+    await tester.pumpAndSettle();
+
+    // Expanded: every tag by name, no bucket.
+    expect(find.text('Tag 6'), findsOneWidget);
+    expect(find.text('Tag 7'), findsOneWidget);
+    expect(find.text('Other · 2 tags'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('statsTagCollapse')));
+    await tester.pumpAndSettle();
+    expect(find.text('Tag 7'), findsNothing);
+    expect(find.text('Other · 2 tags'), findsOneWidget);
+  });
+
+  testWidgets('tag rows show the change vs the previous period', (tester) async {
+    tester.view.physicalSize = const Size(430, 2600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final prevMonth = DateTime(currentMonth.year, currentMonth.month - 1, 4);
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: const [],
+      subAccounts: const [],
+      tags: const [Tag(id: 'dine', name: 'Dining'), Tag(id: 'gym', name: 'Gym')],
+      transactions: [
+        LedgerTransaction(
+            id: 'prev',
+            kind: TransactionKind.expense,
+            title: 'prev',
+            amountMinor: 10000,
+            date: prevMonth,
+            tagId: 'dine'),
+        LedgerTransaction(
+            id: 'now',
+            kind: TransactionKind.expense,
+            title: 'now',
+            amountMinor: 15000,
+            date: currentMonth,
+            tagId: 'dine'),
+        LedgerTransaction(
+            id: 'gym',
+            kind: TransactionKind.expense,
+            title: 'gym',
+            amountMinor: 5000,
+            date: currentMonth,
+            tagId: 'gym'),
+      ],
+    ));
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [ledgerRepositoryProvider.overrideWithValue(repo)],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: StatisticsScreen()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('+50%'), findsOneWidget); // Dining 100 → 150
+    expect(find.text('new'), findsOneWidget); // Gym had no previous spend
+  });
+
+  testWidgets('still-to-come lists committed recurring charges',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 2600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: const [],
+      subAccounts: const [],
+      tags: const [],
+      transactions: const [],
+      recurringRules: [
+        RecurringRule(
+            id: 'rent',
+            kind: TransactionKind.expense,
+            title: 'Rent',
+            amountMinor: 1300000,
+            anchorDay: 1,
+            nextOccurrence: currentMonth),
+        RecurringRule(
+            id: 'paused',
+            kind: TransactionKind.expense,
+            title: 'Gym membership',
+            amountMinor: 200000,
+            anchorDay: 1,
+            nextOccurrence: currentMonth,
+            state: RecurringState.paused),
+      ],
+    ));
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [ledgerRepositoryProvider.overrideWithValue(repo)],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: StatisticsScreen()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Still to come'), findsOneWidget);
+    expect(find.text('Rent'), findsOneWidget);
+    expect(find.text('₹13,000'), findsNWidgets(2)); // row + section total
+    expect(find.text('Gym membership'), findsNothing); // paused
+    expect(find.text('View all recurring'), findsOneWidget);
   });
 }

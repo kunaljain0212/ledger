@@ -6,7 +6,10 @@ import 'package:ledger/data/providers.dart';
 import 'package:ledger/domain/enums.dart';
 import 'package:ledger/domain/models/account.dart';
 import 'package:ledger/domain/models/ledger_transaction.dart';
+import 'package:ledger/domain/models/recurring_rule.dart';
+import 'package:ledger/domain/models/tag.dart';
 import 'package:ledger/domain/recurrence.dart';
+import 'package:ledger/domain/shared/split_math.dart';
 
 AccountRef _ref(String a, String s) => AccountRef(accountId: a, subAccountId: s);
 
@@ -294,6 +297,205 @@ void main() {
       ));
       expect(repo.transactions.map((x) => x.id).toList(),
           ['third', 'second', 'first']);
+    });
+  });
+
+  group('spending by tag', () {
+    // 8 tags: t1..t7 spend 700..100, t8 spends then refunds the same amount.
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: const [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+      subAccounts: const [
+        SubAccount(id: 'sav', accountId: 'bank', name: 'Savings'),
+      ],
+      tags: [
+        for (var i = 1; i <= 8; i++) Tag(id: 't$i', name: 'Tag $i'),
+      ],
+      transactions: [
+        for (var i = 1; i <= 7; i++)
+          LedgerTransaction(
+              id: 'e$i',
+              kind: TransactionKind.expense,
+              title: 'e$i',
+              amountMinor: (800 - i * 100) * 100,
+              date: DateTime(2026, 7, 5),
+              tagId: 't$i',
+              source: _ref('bank', 'sav')),
+        LedgerTransaction(
+            id: 'e8',
+            kind: TransactionKind.expense,
+            title: 'e8',
+            amountMinor: 50000,
+            date: DateTime(2026, 7, 6),
+            tagId: 't8',
+            source: _ref('bank', 'sav')),
+        LedgerTransaction(
+            id: 'r8',
+            kind: TransactionKind.refund,
+            title: 'r8',
+            amountMinor: 50000,
+            date: DateTime(2026, 7, 7),
+            tagId: 't8',
+            destination: _ref('bank', 'sav')),
+      ],
+    ));
+    final stats = Statistics.from(repo, month: DateTime(2026, 7));
+
+    test('every spending tag is returned ranked, no Other bucket', () {
+      expect(stats.tagSpends.map((t) => t.label).toList(),
+          ['Tag 1', 'Tag 2', 'Tag 3', 'Tag 4', 'Tag 5', 'Tag 6', 'Tag 7']);
+      expect(stats.tagSpends.map((t) => t.minor).toList(),
+          [70000, 60000, 50000, 40000, 30000, 20000, 10000]);
+      // The total is unchanged by un-bucketing: it is still the whole spend.
+      expect(stats.spendTotalMinor, 280000);
+      // Each row filters activity to exactly one tag.
+      expect(stats.tagSpends.every((t) => t.tagIds.length == 1), isTrue);
+    });
+
+    test('a tag whose refunds cancel its spend is dropped', () {
+      expect(stats.tagSpends.any((t) => t.label == 'Tag 8'), isFalse);
+    });
+
+    test('tags below the fold share the Other grey', () {
+      final tail = stats.tagSpends.skip(Statistics.topTagCount);
+      expect(tail.every((t) => t.colorArgb == Statistics.otherColorArgb), isTrue);
+    });
+
+    test('each tag carries its spend in the equally long window before', () {
+      final repo = InMemoryLedgerRepository(LedgerData(
+        accounts: const [],
+        subAccounts: const [],
+        tags: const [Tag(id: 'dine', name: 'Dining'), Tag(id: 'gym', name: 'Gym')],
+        transactions: [
+          // Dining: ₹100 in June, ₹150 in July → +50%.
+          LedgerTransaction(
+              id: 'jun',
+              kind: TransactionKind.expense,
+              title: 'jun',
+              amountMinor: 10000,
+              date: DateTime(2026, 6, 4),
+              tagId: 'dine'),
+          LedgerTransaction(
+              id: 'jul',
+              kind: TransactionKind.expense,
+              title: 'jul',
+              amountMinor: 15000,
+              date: DateTime(2026, 7, 4),
+              tagId: 'dine'),
+          // Gym only exists in July → new, no previous spend.
+          LedgerTransaction(
+              id: 'gym',
+              kind: TransactionKind.expense,
+              title: 'gym',
+              amountMinor: 5000,
+              date: DateTime(2026, 7, 6),
+              tagId: 'gym'),
+        ],
+      ));
+      final july = Statistics.from(repo, month: DateTime(2026, 7));
+      final dining = july.tagSpends.firstWhere((t) => t.label == 'Dining');
+      expect(dining.minor, 15000);
+      expect(dining.prevMinor, 10000);
+      expect(july.tagSpends.firstWhere((t) => t.label == 'Gym').prevMinor, 0);
+
+      // A 2-month window (Jun–Jul) compares against Apr–May, which is empty.
+      final twoMonths = Statistics.from(repo,
+          month: DateTime(2026, 7), startMonth: DateTime(2026, 6));
+      expect(twoMonths.tagSpends.firstWhere((t) => t.label == 'Dining').prevMinor, 0);
+    });
+  });
+
+  group('upcoming committed spend', () {
+    RecurringRule rule(
+      String id, {
+      int amount = 100000,
+      DateTime? next,
+      RecurringInterval interval = RecurringInterval.monthly,
+      RecurringState state = RecurringState.enabled,
+      TransactionKind kind = TransactionKind.expense,
+      DateTime? endDate,
+      List<SplitParticipant> split = const [],
+    }) =>
+        RecurringRule(
+          id: id,
+          kind: kind,
+          title: id,
+          amountMinor: amount,
+          interval: interval,
+          anchorDay: (next ?? DateTime(2026, 7, 25)).day,
+          nextOccurrence: next ?? DateTime(2026, 7, 25),
+          state: state,
+          endDate: endDate,
+          splitParticipants: split,
+        );
+
+    Statistics statsFor(List<RecurringRule> rules) => Statistics.from(
+        InMemoryLedgerRepository(LedgerData(
+          accounts: const [],
+          subAccounts: const [],
+          tags: const [],
+          transactions: const [],
+          recurringRules: rules,
+        )),
+        month: DateTime(2026, 7),
+        now: DateTime(2026, 7, 10, 12));
+
+    test('counts every occurrence due before the window ends', () {
+      // Daily from 29 Jul → 29, 30, 31 (3 × ₹100) plus one monthly ₹1,000.
+      final stats = statsFor([
+        rule('rent'),
+        rule('coffee',
+            amount: 10000,
+            interval: RecurringInterval.daily,
+            next: DateTime(2026, 7, 29)),
+      ]);
+      expect(stats.upcoming.length, 4);
+      expect(stats.upcomingTotalMinor, 100000 + 3 * 10000);
+      // Soonest first.
+      expect(stats.upcoming.first.date, DateTime(2026, 7, 25));
+    });
+
+    test('paused, ended, and non-expense rules are excluded', () {
+      expect(
+          statsFor([
+            rule('paused', state: RecurringState.paused),
+            rule('ended', state: RecurringState.ended),
+            rule('moved', kind: TransactionKind.transfer),
+            rule('salary', kind: TransactionKind.income),
+          ]).upcoming,
+          isEmpty);
+    });
+
+    test('an end date stops the walk', () {
+      final stats = statsFor([
+        rule('coffee',
+            amount: 10000,
+            interval: RecurringInterval.daily,
+            next: DateTime(2026, 7, 29),
+            endDate: DateTime(2026, 7, 30)),
+      ]);
+      expect(stats.upcoming.length, 2);
+    });
+
+    test('a split rule counts only this user\'s share', () {
+      final stats = statsFor([
+        rule('rent',
+            split: const [SplitParticipant('me'), SplitParticipant('flatmate')]),
+      ]);
+      expect(stats.upcomingTotalMinor, 50000);
+    });
+
+    test('a window that already closed has nothing still to come', () {
+      final stats = Statistics.from(
+          InMemoryLedgerRepository(LedgerData(
+            accounts: const [],
+            subAccounts: const [],
+            tags: const [],
+            transactions: const [],
+            recurringRules: [rule('rent')],
+          )),
+          month: DateTime(2026, 6),
+          now: DateTime(2026, 7, 10, 12));
+      expect(stats.upcoming, isEmpty);
     });
   });
 }
