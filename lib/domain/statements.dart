@@ -30,6 +30,7 @@ class PlannedStatement {
     required this.dueDate,
     required this.statementMinor,
     required this.includedTxnIds,
+    this.openingMinor = 0,
     this.currency = 'INR',
   });
 
@@ -41,8 +42,14 @@ class PlannedStatement {
   /// The day the statement is cut (first day of the next cycle).
   final DateTime statementDate;
   final DateTime? dueDate;
+  /// Charges from this cycle's transactions **plus** [openingMinor].
   final int statementMinor;
   final List<String> includedTxnIds;
+
+  /// The balance the card already carried when it was set up, folded into this
+  /// (the card's first) statement. Display-only breakdown — it is already part
+  /// of [statementMinor]. Zero on every later cycle.
+  final int openingMinor;
   final String currency;
 
   CardStatement toStatement() => CardStatement(
@@ -51,6 +58,7 @@ class PlannedStatement {
         periodStart: periodStart,
         periodEnd: periodEnd,
         statementMinor: statementMinor,
+        openingMinor: openingMinor,
         dueDate: dueDate,
         transactionIds: includedTxnIds,
         currency: currency,
@@ -104,6 +112,13 @@ DateTime firstStatementDateAfter(DateTime after, int day) {
 /// back-filled. Only cycles that have fully closed on or before [today] are
 /// generated. [existing] and [cardTxns] must already be scoped to this card;
 /// deleted transactions must be excluded by the caller.
+///
+/// [openingChargeMinor] is the outstanding balance the card already carried when
+/// it was added (positive = owed). It is folded into the **first** statement this
+/// card ever generates — a card set up mid-cycle owes that balance plus the
+/// cycle's charges, and without folding it no payment path could ever clear it.
+/// Ignored once the card has any statement, so later cycles are transactions
+/// only.
 List<PlannedStatement> plannedStatements({
   required String cardAccountId,
   required int statementDay,
@@ -111,6 +126,7 @@ List<PlannedStatement> plannedStatements({
   required List<CardStatement> existing,
   required List<LedgerTransaction> cardTxns,
   required DateTime today,
+  int openingChargeMinor = 0,
   String currency = 'INR',
 }) {
   if (statementDay <= 0) return const [];
@@ -142,6 +158,11 @@ List<PlannedStatement> plannedStatements({
       DateTime(floor.year, floor.month, floor.day + 1), statementDay);
   var y = first.year, m = first.month, guard = 0;
   final out = <PlannedStatement>[];
+  // Spent on the first cycle this card freezes; every later cycle sees 0.
+  // ponytail: a sub-account added with an opening balance *after* that first
+  // statement froze is orphaned the same way — add a carry-forward adjustment
+  // if that turns out to happen in practice.
+  var openingLeft = existing.isEmpty ? openingChargeMinor : 0;
 
   while (guard < 600) {
     guard++;
@@ -168,10 +189,13 @@ List<PlannedStatement> plannedStatements({
         included.add(t.id);
       }
 
-      final dueDate = dueDay == null
-          ? null
-          : clampDayToMonth(
-              m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, dueDay);
+      // The next day-[dueDay] after the cut, not blindly next month: a card
+      // cut on the 12th with dueDay 22 is due the 22nd of the *same* month.
+      final dueDate =
+          dueDay == null ? null : firstStatementDateAfter(statementDate, dueDay);
+
+      final opening = openingLeft;
+      openingLeft = 0;
 
       out.add(PlannedStatement(
         id: id,
@@ -180,8 +204,9 @@ List<PlannedStatement> plannedStatements({
         periodEnd: periodEnd,
         statementDate: statementDate,
         dueDate: dueDate,
-        statementMinor: amount,
+        statementMinor: amount + opening,
         includedTxnIds: included,
+        openingMinor: opening,
         currency: currency,
       ));
     }

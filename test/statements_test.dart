@@ -172,6 +172,105 @@ void main() {
       expect(out.single.statementMinor, 0);
       expect(out.single.includedTxnIds, isEmpty);
     });
+
+    test('a card set up mid-cycle bills its opening balance once', () {
+      final txns = [
+        _txn(id: 'p1', kind: TransactionKind.expense, rupees: 300,
+            date: DateTime(2026, 6, 20), source: _card('card')),
+        _txn(id: 'p2', kind: TransactionKind.expense, rupees: 500,
+            date: DateTime(2026, 7, 20), source: _card('card')),
+      ];
+      final out = plannedStatements(
+        cardAccountId: 'card', statementDay: 18,
+        existing: const [], cardTxns: txns, today: DateTime(2026, 8, 20),
+        openingChargeMinor: 1000000, // ₹10,000 already outstanding at setup
+      );
+      expect(out.length, 2);
+      // First cycle: setup balance + its charges; later cycles txns only.
+      expect(out.first.openingMinor, 1000000);
+      expect(out.first.statementMinor, 1000000 + 30000);
+      expect(out.last.openingMinor, 0);
+      expect(out.last.statementMinor, 50000);
+      // Nothing is left unbilled: every charge lands in exactly one statement.
+      expect(out.fold<int>(0, (a, s) => a + s.statementMinor), 1000000 + 80000);
+    });
+
+    test('an opening balance is ignored once the card has a statement', () {
+      final existing = [
+        _stmt(
+            id: 'card_2026-05-18',
+            periodStart: DateTime(2026, 5, 18),
+            periodEnd: DateTime(2026, 6, 17)),
+      ];
+      final txns = [
+        _txn(id: 'p1', kind: TransactionKind.expense, rupees: 300,
+            date: DateTime(2026, 6, 20), source: _card('card')),
+      ];
+      final out = plannedStatements(
+        cardAccountId: 'card', statementDay: 18,
+        existing: existing, cardTxns: txns, today: DateTime(2026, 7, 20),
+        openingChargeMinor: 1000000,
+      );
+      expect(out.single.openingMinor, 0);
+      expect(out.single.statementMinor, 30000);
+    });
+
+    test('every cycle of a 12th-cut / 22nd-due card is due 10 days after its cut',
+        () {
+      final txns = [
+        _txn(id: 'p1', kind: TransactionKind.expense, rupees: 300,
+            date: DateTime(2026, 7, 20), source: _card('card')),
+        _txn(id: 'p2', kind: TransactionKind.expense, rupees: 400,
+            date: DateTime(2026, 8, 20), source: _card('card')),
+        _txn(id: 'p3', kind: TransactionKind.expense, rupees: 500,
+            date: DateTime(2026, 9, 20), source: _card('card')),
+      ];
+      final out = plannedStatements(
+        cardAccountId: 'card', statementDay: 12, dueDay: 22,
+        existing: const [], cardTxns: txns, today: DateTime(2026, 10, 15),
+      );
+      expect(out.length, 3);
+      // Cut 12 Aug / 12 Sep / 12 Oct — each due the 22nd of the same month.
+      expect(out[0].periodStart, DateTime(2026, 7, 12));
+      expect(out[0].periodEnd, DateTime(2026, 8, 11));
+      expect(out[0].dueDate, DateTime(2026, 8, 22));
+      expect(out[1].periodStart, DateTime(2026, 8, 12));
+      expect(out[1].periodEnd, DateTime(2026, 9, 11));
+      expect(out[1].dueDate, DateTime(2026, 9, 22));
+      expect(out[2].periodStart, DateTime(2026, 9, 12));
+      expect(out[2].periodEnd, DateTime(2026, 10, 11));
+      expect(out[2].dueDate, DateTime(2026, 10, 22));
+      // Every due date lands 10 days after its own cut, never a month later.
+      for (final s in out) {
+        expect(s.dueDate!.difference(s.statementDate).inDays, 10);
+      }
+    });
+
+    test('a dueDay before the statement day rolls to the next month', () {
+      final txns = [
+        _txn(id: 'p1', kind: TransactionKind.expense, rupees: 300,
+            date: DateTime(2026, 7, 20), source: _card('card')),
+      ];
+      // statementDay 12 + dueDay 5 can only mean 5 Sep for a 12 Aug cut.
+      final out = plannedStatements(
+        cardAccountId: 'card', statementDay: 12, dueDay: 5,
+        existing: const [], cardTxns: txns, today: DateTime(2026, 8, 13),
+      );
+      expect(out.single.dueDate, DateTime(2026, 9, 5));
+    });
+
+    test('a dueDay after the statement day is due the same month', () {
+      final txns = [
+        _txn(id: 'p1', kind: TransactionKind.expense, rupees: 300,
+            date: DateTime(2026, 7, 20), source: _card('card')),
+      ];
+      final out = plannedStatements(
+        cardAccountId: 'card', statementDay: 12, dueDay: 22,
+        existing: const [], cardTxns: txns, today: DateTime(2026, 8, 13),
+      );
+      expect(out.single.periodEnd, DateTime(2026, 8, 11));
+      expect(out.single.dueDate, DateTime(2026, 8, 22));
+    });
   });
 
   group('splitPaymentOldestFirst', () {

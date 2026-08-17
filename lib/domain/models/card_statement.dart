@@ -14,6 +14,7 @@ class CardStatement {
     required this.periodStart,
     required this.periodEnd,
     required this.statementMinor,
+    this.openingMinor = 0,
     this.paidMinor = 0,
     this.dueDate,
     this.generatedAt,
@@ -28,6 +29,11 @@ class CardStatement {
   final DateTime periodStart;
   final DateTime periodEnd;
   final int statementMinor;
+
+  /// Balance the card already carried at setup, folded into this first
+  /// statement. Already included in [statementMinor]; shown as a separate line
+  /// so the total reconciles with the listed transactions. 0 on later cycles.
+  final int openingMinor;
   final int paidMinor;
   final DateTime? dueDate;
   final DateTime? generatedAt;
@@ -37,6 +43,7 @@ class CardStatement {
   final int schemaVersion;
 
   Money get statement => Money(statementMinor, currency: currency);
+  Money get opening => Money(openingMinor, currency: currency);
   Money get paid => Money(paidMinor, currency: currency);
   Money get remaining => Money(statementMinor - paidMinor, currency: currency);
 
@@ -56,6 +63,7 @@ class CardStatement {
         'periodStart': periodStart.toIso8601String(),
         'periodEnd': periodEnd.toIso8601String(),
         'statementMinor': statementMinor,
+        'openingMinor': openingMinor,
         'paidMinor': paidMinor,
         'dueDate': dueDate?.toIso8601String(),
         'transactionIds': transactionIds,
@@ -70,6 +78,7 @@ class CardStatement {
         periodStart: DateTime.parse(m['periodStart'] as String),
         periodEnd: DateTime.parse(m['periodEnd'] as String),
         statementMinor: (m['statementMinor'] as num).toInt(),
+        openingMinor: (m['openingMinor'] as num?)?.toInt() ?? 0,
         paidMinor: (m['paidMinor'] as num?)?.toInt() ?? 0,
         dueDate: m['dueDate'] == null ? null : DateTime.parse(m['dueDate'] as String),
         generatedAt: m['generatedAt'] is String

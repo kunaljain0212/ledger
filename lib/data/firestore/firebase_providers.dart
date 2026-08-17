@@ -271,6 +271,7 @@ Future<StatementCatchupReport> runStatementCatchup(Ref ref, {DateTime? now}) asy
     allStatements: data.statements,
     allTransactions: cycleTransactions,
     today: today,
+    subAccounts: data.subAccounts,
   );
   if (kDebugMode) {
     debugPrint('[Ledger] statement catch-up: $report');

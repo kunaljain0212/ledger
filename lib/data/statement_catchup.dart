@@ -39,11 +39,16 @@ class StatementCatchupService {
   const StatementCatchupService(this.gateway);
   final StatementCatchupGateway gateway;
 
+  /// [subAccounts] supplies each card's setup balance: a card added mid-cycle
+  /// carries an opening outstanding, which is folded into that card's first
+  /// statement (see [plannedStatements]). Pass every sub-account; only the
+  /// cards' own are read.
   Future<StatementCatchupReport> run({
     required List<Account> cards,
     required List<CardStatement> allStatements,
     required List<LedgerTransaction> allTransactions,
     required DateTime today,
+    List<SubAccount> subAccounts = const [],
   }) async {
     var created = 0;
     var cardCount = 0;
@@ -61,6 +66,13 @@ class StatementCatchupService {
                   t.destination?.accountId == card.id))
           .toList();
 
+      // A card's balance is carried negative (a liability), so the charge it
+      // opened with is the negated sum of its sub-accounts' opening balances.
+      var openingCharge = 0;
+      for (final s in subAccounts) {
+        if (s.accountId == card.id) openingCharge -= s.openingBalanceMinor;
+      }
+
       final planned = plannedStatements(
         cardAccountId: card.id,
         statementDay: statementDay,
@@ -68,6 +80,7 @@ class StatementCatchupService {
         existing: existing,
         cardTxns: cardTxns,
         today: today,
+        openingChargeMinor: openingCharge,
         currency: card.currency,
       );
 

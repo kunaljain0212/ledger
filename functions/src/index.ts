@@ -205,6 +205,12 @@ export const generateStatements = onSchedule(
           included.push(t.id);
         }
 
+        // DIVERGENCE — this function is undeployed (Spark plan); the client
+        // planner in `lib/domain/statements.dart` is the live path and has since
+        // gained two rules this block does not have: a card's setup outstanding
+        // is folded into its first statement (`openingMinor`), and the due date
+        // is the next day-`dueDay` after the cut, which can be the same month.
+        // Port both before ever deploying this, or it will freeze wrong amounts.
         const dueDay: number | undefined = card.card?.dueDay;
         const dueDate =
           dueDay != null ? clampToMonth(today.plus({ months: 1 }), dueDay) : null;

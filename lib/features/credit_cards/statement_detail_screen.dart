@@ -110,6 +110,18 @@ class StatementDetailScreen extends ConsumerWidget {
                       'Statement amount',
                       hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(statement.statement),
                       AppColors.textPrimary),
+                  // The first statement of a card added mid-cycle also bills the
+                  // balance it was set up with, so the total is deliberately
+                  // larger than the transactions listed below.
+                  if (statement.openingMinor != 0) ...[
+                    const SizedBox(height: 6),
+                    _line(
+                        'Balance carried from card setup',
+                        hidden
+                            ? MoneyFormatter.hiddenMask
+                            : MoneyFormatter.magnitude(statement.opening),
+                        AppColors.textTertiary),
+                  ],
                   const SizedBox(height: 11),
                   _line(
                       'Paid',
