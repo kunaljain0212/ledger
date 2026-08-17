@@ -148,8 +148,10 @@ void main() {
       mode: RecurringMode.reviewBeforeAdding,
       state: RecurringState.enabled,
     );
-    final data = LedgerData.sample()
-        .copyWith(recurringRules: [...SampleData.recurringRules, review]);
+    // Only this rule: the sample fixture's own review rule (`rec_sip`, due
+    // 5 Aug 2026) joins the queue once the real clock passes its date, so
+    // keeping it here would make the expected card count drift with time.
+    final data = LedgerData.sample().copyWith(recurringRules: [review]);
 
     await tester.pumpWidget(ProviderScope(
       overrides: [
