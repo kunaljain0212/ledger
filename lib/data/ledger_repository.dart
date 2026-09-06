@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart' show DateTimeRange;
+
 import '../core/money/money.dart';
 import '../domain/enums.dart';
 import '../domain/models/account.dart';
@@ -5,8 +7,10 @@ import '../domain/models/card_statement.dart';
 import '../domain/models/ledger_transaction.dart';
 import '../domain/models/recurring_rule.dart';
 import '../domain/models/tag.dart';
+import '../domain/txn_filters.dart';
 import '../domain/recurrence.dart'
     show dateOnly, kMaxCatchupOccurrences, nextOccurrence, recurrenceToday;
+import 'firestore/transaction_search.dart' show TxnAggregates;
 import 'firestore/transaction_writer.dart' show TransactionWriter;
 import 'ledger_data.dart';
 
@@ -255,22 +259,6 @@ class NetWorthSummary {
   }
 }
 
-/// Net spend per tag id (expenses − refunds) for [txns]. Untagged entries land
-/// under `_uncat`. Shared expenses count the user's own share only.
-Map<String, int> _spendByTag(Iterable<LedgerTransaction> txns) {
-  final byTag = <String, int>{};
-  for (final t in txns) {
-    if (t.kind == TransactionKind.expense) {
-      byTag.update(t.tagId ?? '_uncat', (v) => v + t.analyticsMinor,
-          ifAbsent: () => t.analyticsMinor);
-    } else if (t.kind == TransactionKind.refund) {
-      byTag.update(t.tagId ?? '_uncat', (v) => v - t.amountMinor,
-          ifAbsent: () => -t.amountMinor);
-    }
-  }
-  return byTag;
-}
-
 /// A ranked spending slice for the statistics tag breakdown.
 class TagSpend {
   const TagSpend(this.label, this.minor, this.colorArgb, this.tagIds,
@@ -305,31 +293,59 @@ class MonthFlow {
   final int incomeMinor;
   final int spendingMinor;
 }
-
 /// All statistics derived from the canonical transactions + balances — no
 /// hardcoded figures. Analytics rules: transfers and corrections excluded;
 /// card purchases counted on purchase date; card payments (transfers) not
 /// counted again; refunds reduce spending in their period.
+///
+/// Two factories, one shape: [Statistics.from] derives everything on this device
+/// (fixtures, signed out, offline), [Statistics.fromAggregates] takes the flow
+/// figures the server folded over the whole matching set. The screen cannot tell
+/// which it got — which is the point, because only the server sees past the
+/// streamed transaction window.
 class Statistics {
   Statistics({
     required this.summary,
     required this.tagSpends,
     required this.months,
+    required this.buckets,
     required this.largest,
-    required this.avgDailyMinor,
+    required this.incomeMinor,
+    required this.spendingMinor,
     required this.daysRecorded,
     required this.cardUtilPct,
     required this.cardLimitMinor,
     this.upcoming = const [],
-    this.periodLabel = 'This month',
+    this.rangeLabel = 'This month',
+    this.exact = true,
   });
 
+  /// Point-in-time assets/liabilities. A *position*, so it ignores the filters —
+  /// the Insights screen hides the cards built on it when the filter narrows
+  /// past a date window.
   final NetWorthSummary summary;
+
   final List<TagSpend> tagSpends;
+
+  /// Trailing six calendar months, unfiltered — the net-worth sparkline walks
+  /// backwards from today's position and would be nonsense over a filtered
+  /// subset of the ledger.
   final List<MonthFlow> months;
+
+  /// The filtered flow series for the income-vs-spending chart, bucketed by day,
+  /// week or month depending on how long the window is.
+  final List<MonthFlow> buckets;
+
   final List<LedgerTransaction> largest;
-  final int avgDailyMinor;
+
+  /// Income and spending inside the window, after filters.
+  final int incomeMinor;
+  final int spendingMinor;
+
+  /// Elapsed days in the window (capped at today), so the average is per day of
+  /// the period rather than per day with a transaction.
   final int daysRecorded;
+
   final int cardUtilPct;
   final int cardLimitMinor;
 
@@ -337,11 +353,23 @@ class Statistics {
   /// window, soonest first — spend that is already committed.
   final List<UpcomingCharge> upcoming;
 
-  /// Human label for the selected window ("This month", "6 months", …).
-  final String periodLabel;
+  /// Human label for the selected window ("This month", "15 Aug – 28 Aug", …).
+  final String rangeLabel;
 
-  int get spendTotalMinor =>
-      tagSpends.fold(0, (s, t) => s + t.minor);
+  /// False when the server stopped counting at its scan ceiling: the figures are
+  /// a floor, and the screen says so rather than quoting them flat.
+  final bool exact;
+
+  int get spendTotalMinor => spendingMinor;
+
+  int get avgDailyMinor =>
+      daysRecorded == 0 ? 0 : (spendingMinor / daysRecorded).round();
+
+  /// Share of income kept, over the window. Negative spending (a net refund)
+  /// can push this past 100, which is honest.
+  int get savingsRatePct => incomeMinor <= 0
+      ? 0
+      : (((incomeMinor - spendingMinor) / incomeMinor) * 100).round();
 
   int get upcomingTotalMinor => upcoming.fold(0, (s, u) => s + u.minor);
 
@@ -356,36 +384,103 @@ class Statistics {
   /// Neutral grey for tags below the fold and for the Other row itself.
   static const otherColorArgb = 0xFF8A8D84;
 
+  /// Everything derived on this device: the rows inside [range] that pass
+  /// [filter], out of the streamed transaction window.
+  ///
+  /// That window is the ceiling here — a range reaching further back than the
+  /// rows loaded on this device under-reports, which is exactly why the signed-in
+  /// path goes through [Statistics.fromAggregates] instead.
   factory Statistics.from(
     LedgerRepository repo, {
-    required DateTime month,
-    DateTime? startMonth,
-    String periodLabel = 'This month',
+    required DateTimeRange range,
+    TxnFilters filter = const TxnFilters(),
+    String rangeLabel = 'This month',
     DateTime? now,
   }) {
-    final lo = NetWorthSummary.monthIndex(startMonth ?? month);
-    final hi = NetWorthSummary.monthIndex(month);
-    final summary =
-        NetWorthSummary.from(repo, month: month, startMonth: startMonth);
-    final inMonth = repo.transactions.where((t) {
-      final ym = NetWorthSummary.monthIndex(t.date);
-      return ym >= lo && ym <= hi;
-    }).toList();
-
-    // Spending by tag (expenses − refunds per tag), ranked. Every tag is
-    // returned; the screen shows the top few and folds the tail into an
-    // expandable "Other" row, so the tail is always inspectable.
-    final byTag = _spendByTag(inMonth);
-    // The equally long window immediately before this one, for the per-tag
-    // change. A tag missing here is new, not down 100%.
-    final span = hi - lo + 1;
-    final prevByTag = _spendByTag(repo.transactions.where((t) {
-      final ym = NetWorthSummary.monthIndex(t.date);
-      return ym >= lo - span && ym <= hi - span;
-    }));
-    final ranked = byTag.entries
-        .where((e) => e.value > 0)
+    final windowed = filter.copyWith(range: () => range);
+    final flow = LocalFlow();
+    final rows = <LedgerTransaction>[];
+    for (final t in repo.transactions) {
+      if (!windowed.matches(t)) continue;
+      rows.add(t);
+      flow.add(t);
+    }
+    final prev = filter.copyWith(range: () => previousWindow(range));
+    final prevFlow = LocalFlow();
+    for (final t in repo.transactions) {
+      if (prev.matches(t)) prevFlow.add(t);
+    }
+    final largest = rows
+        .where((t) => t.kind == TransactionKind.expense)
         .toList()
+      ..sort((a, b) => b.analyticsMinor.compareTo(a.analyticsMinor));
+
+    return Statistics._build(
+      repo,
+      range: range,
+      rangeLabel: rangeLabel,
+      byTag: flow.byTag,
+      prevByTag: prevFlow.byTag,
+      byDay: {
+        for (final e in flow.byDay.entries) e.key: (e.value.$1, e.value.$2),
+      },
+      largest: largest.take(3).toList(),
+      incomeMinor: flow.incomeMinor,
+      spendingMinor: flow.spendingMinor,
+      now: now,
+    );
+  }
+
+  /// The flow figures as the server counted them, over every matching row rather
+  /// than the streamed window. Stock figures (net worth, card utilisation) and
+  /// the committed-spend projection still come from [repo] — they are positions,
+  /// not sums over transactions.
+  factory Statistics.fromAggregates(
+    LedgerRepository repo, {
+    required DateTimeRange range,
+    required TxnAggregates aggregates,
+    required Map<String, int> prevByTag,
+    required int incomeMinor,
+    required int spendingMinor,
+    String rangeLabel = 'This month',
+    bool exact = true,
+    DateTime? now,
+  }) =>
+      Statistics._build(
+        repo,
+        range: range,
+        rangeLabel: rangeLabel,
+        byTag: aggregates.byTag,
+        prevByTag: prevByTag,
+        byDay: {
+          for (final e in aggregates.byDay.entries)
+            e.key: (e.value.incomeMinor, e.value.spendingMinor),
+        },
+        largest: aggregates.largest,
+        incomeMinor: incomeMinor,
+        spendingMinor: spendingMinor,
+        exact: exact,
+        now: now,
+      );
+
+  /// The half both factories share: ranking, bucketing and the stock figures.
+  factory Statistics._build(
+    LedgerRepository repo, {
+    required DateTimeRange range,
+    required String rangeLabel,
+    required Map<String, int> byTag,
+    required Map<String, int> prevByTag,
+    required Map<DateTime, (int, int)> byDay,
+    required List<LedgerTransaction> largest,
+    required int incomeMinor,
+    required int spendingMinor,
+    bool exact = true,
+    DateTime? now,
+  }) {
+    // Spending by tag, ranked. Every tag is returned; the screen shows the top
+    // few and folds the tail into an expandable "Other" row, so the tail is
+    // always inspectable.
+    final ranked = byTag.entries.where((e) => e.value > 0).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final tagSpends = [
       for (final (i, e) in ranked.indexed)
@@ -401,11 +496,12 @@ class Statistics {
             prevMinor: prevByTag[e.key] ?? 0),
     ];
 
-    // Income vs spending for the trailing 6 months.
+    // The net-worth sparkline's own series: trailing six calendar months of
+    // unfiltered flow, ending at the month the window ends in.
     final months = <MonthFlow>[];
-    const abbr = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final anchor = DateTime(range.end.year, range.end.month);
     for (var i = 5; i >= 0; i--) {
-      final m = DateTime(month.year, month.month - i);
+      final m = DateTime(anchor.year, anchor.month - i);
       var inc = 0, spd = 0;
       for (final t in repo.transactions) {
         if (t.date.year != m.year || t.date.month != m.month) continue;
@@ -413,23 +509,17 @@ class Statistics {
         if (t.kind == TransactionKind.expense) spd += t.analyticsMinor;
         if (t.kind == TransactionKind.refund) spd -= t.amountMinor;
       }
-      months.add(MonthFlow(abbr[m.month - 1], inc, spd));
+      months.add(MonthFlow(_monthAbbr[m.month - 1], inc, spd));
     }
 
-    // Largest expenses this month (by my share for shared expenses).
-    final largest = inMonth.where((t) => t.kind == TransactionKind.expense).toList()
-      ..sort((a, b) => b.analyticsMinor.compareTo(a.analyticsMinor));
-
     // Average daily spend over elapsed calendar days in the window (up to
-    // today for the current month), not just days with a recorded transaction.
+    // today), not just days with a recorded transaction.
     final today = recurrenceToday(now);
-    final winStart = DateTime((startMonth ?? month).year, (startMonth ?? month).month);
-    final winEnd = DateTime(month.year, month.month + 1, 0); // last day of hi month
+    final winStart = dayStart(range.start);
+    final winEnd = dayStart(range.end);
     final effEnd = winEnd.isAfter(today) ? today : winEnd;
-    final daysRecorded = effEnd.isBefore(winStart) ? 0 : effEnd.difference(winStart).inDays + 1;
-    final avgDaily = daysRecorded == 0
-        ? 0
-        : (summary.monthSpending.minorUnits / daysRecorded).round();
+    final daysRecorded =
+        effEnd.isBefore(winStart) ? 0 : effEnd.difference(winStart).inDays + 1;
 
     // Aggregate card utilisation across all card accounts.
     var cardOutstanding = 0, cardLimit = 0;
@@ -472,16 +562,74 @@ class Statistics {
     upcoming.sort((a, b) => a.date.compareTo(b.date));
 
     return Statistics(
-      summary: summary,
+      summary: NetWorthSummary.from(repo,
+          month: DateTime(range.end.year, range.end.month),
+          startMonth: DateTime(range.start.year, range.start.month)),
       tagSpends: tagSpends,
       months: months,
-      largest: largest.take(3).toList(),
-      avgDailyMinor: avgDaily,
+      buckets: flowBuckets(range, byDay),
+      largest: largest,
+      incomeMinor: incomeMinor,
+      spendingMinor: spendingMinor,
       daysRecorded: daysRecorded,
       cardUtilPct: util,
       cardLimitMinor: cardLimit,
       upcoming: upcoming,
-      periodLabel: periodLabel,
+      rangeLabel: rangeLabel,
+      exact: exact,
     );
   }
+}
+
+const _monthAbbr = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// Buckets a day-granular flow series into something a dozen-odd bars wide: days
+/// for a short window, weeks for a season, months beyond that. Empty buckets are
+/// kept, so a gap in spending reads as a gap and not as a shorter period.
+List<MonthFlow> flowBuckets(
+    DateTimeRange range, Map<DateTime, (int income, int spending)> byDay) {
+  final start = dayStart(range.start);
+  final end = dayStart(range.end);
+  final days = end.difference(start).inDays + 1;
+  if (days <= 0) return const [];
+
+  String label(DateTime d) => days <= 14
+      ? '${d.day}'
+      : days <= 126
+          ? '${d.day} ${_monthAbbr[d.month - 1]}'
+          : _monthAbbr[d.month - 1];
+
+  // One bar per day, per week, or per calendar month — a fortnight of days, a
+  // season of weeks, anything longer in months. Thirty-odd day bars on a phone
+  // are three pixels wide and tell you nothing.
+  DateTime bucketOf(DateTime d) {
+    if (days <= 14) return d;
+    if (days <= 126) {
+      return d.subtract(Duration(days: d.difference(start).inDays % 7));
+    }
+    return DateTime(d.year, d.month);
+  }
+
+  final order = <DateTime>[];
+  for (var d = start; !d.isAfter(end);) {
+    final b = bucketOf(d);
+    if (order.isEmpty || order.last != b) order.add(b);
+    d = days <= 126
+        ? d.add(const Duration(days: 1))
+        : DateTime(d.year, d.month + 1);
+  }
+
+  final sums = <DateTime, (int, int)>{};
+  for (final e in byDay.entries) {
+    final b = bucketOf(dayStart(e.key));
+    final cur = sums[b] ?? (0, 0);
+    sums[b] = (cur.$1 + e.value.$1, cur.$2 + e.value.$2);
+  }
+  return [
+    for (final b in order)
+      MonthFlow(label(b), sums[b]?.$1 ?? 0, sums[b]?.$2 ?? 0),
+  ];
 }

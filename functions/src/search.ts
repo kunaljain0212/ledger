@@ -264,6 +264,87 @@ export function addToTotals(t: TxnLike, into: Totals): void {
   }
 }
 
+/**
+ * The Insights aggregates, folded over the same walk that builds [Totals] — so
+ * a filtered Insights screen costs the reads it already pays for the header
+ * figures rather than a second pass over the ledger.
+ *
+ * Keyed by string rather than shaped per chart, because the client decides how
+ * to bucket: a two-week window wants days, a year wants months.
+ */
+export interface Aggregates {
+  /** Spend per tag id; untagged rows land under [UNCAT]. Refunds net off. */
+  byTag: Record<string, number>;
+  /** In/out per `yyyy-MM-dd`, so the client can bucket by day, week or month. */
+  byDay: Record<string, { i: number; s: number }>;
+  /** The biggest expenses by this user's own share, [LARGEST_COUNT] of them. */
+  largest: Record<string, unknown>[];
+}
+
+/** Bucket key for rows with no tag — a real tag id can never look like this. */
+export const UNCAT = "_uncat";
+
+/** How many largest expenses the Insights card shows. */
+export const LARGEST_COUNT = 3;
+
+export function emptyAggregates(): Aggregates {
+  return { byTag: {}, byDay: {}, largest: [] };
+}
+
+/**
+ * Folds one matching row into [Aggregates], with the same analytics rules
+ * [addToTotals] applies: only expenses and refunds move spending, a shared
+ * expense counts this user's share, and a refund nets off rather than counting
+ * as income.
+ *
+ * [makeRow] builds the JSON-safe document to keep when the row makes the
+ * largest-expenses cut. A thunk, so serializing only happens for the handful of
+ * rows that place rather than for every row the scan walks.
+ */
+export function addToAggregates(
+  t: TxnLike,
+  into: Aggregates,
+  makeRow?: () => Record<string, unknown>
+): void {
+  const share = t.personalShareMinor ?? t.amountMinor ?? 0;
+  // Only the money-moving kinds get a bucket: a month of transfers would
+  // otherwise fill the day series with zero-flow entries the charts must skip.
+  const flow = () => (into.byDay[dayOf(t.date)] ??= { i: 0, s: 0 });
+  switch (t.kind) {
+    case "income":
+      flow().i += t.amountMinor ?? 0;
+      break;
+    case "expense": {
+      flow().s += share;
+      const tag = t.tagId || UNCAT;
+      into.byTag[tag] = (into.byTag[tag] ?? 0) + share;
+      // Kept sorted and truncated, so the walk holds three rows and not the
+      // whole result set.
+      const at = into.largest.findIndex(
+        (r) =>
+          ((r.personalShareMinor as number | null) ??
+            (r.amountMinor as number) ??
+            0) < share
+      );
+      if (at >= 0 || into.largest.length < LARGEST_COUNT) {
+        const entry = makeRow ? makeRow() : { id: t.id, ...t };
+        if (at >= 0) into.largest.splice(at, 0, entry);
+        else into.largest.push(entry);
+        if (into.largest.length > LARGEST_COUNT) {
+          into.largest.length = LARGEST_COUNT;
+        }
+      }
+      break;
+    }
+    case "refund": {
+      flow().s -= t.amountMinor ?? 0;
+      const tag = t.tagId || UNCAT;
+      into.byTag[tag] = (into.byTag[tag] ?? 0) - (t.amountMinor ?? 0);
+      break;
+    }
+  }
+}
+
 export interface SortSpec {
   field: "date" | "amountMinor";
   desc: boolean;

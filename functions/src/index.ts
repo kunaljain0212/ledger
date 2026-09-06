@@ -15,10 +15,13 @@ import {
   plannedOccurrences,
 } from "./recurrence";
 import {
+  Aggregates,
   Criteria,
   Totals,
   TxnLike as SearchTxn,
+  addToAggregates,
   addToTotals,
+  emptyAggregates,
   decodeCursor,
   derivedFields,
   derivedUnchanged,
@@ -709,6 +712,9 @@ export const searchTransactions = onCall(async (req) => {
   // figures rather than paying for the walk again.
   const wantTotals = !c.cursor;
   const totals: Totals = { count: 0, incomeMinor: 0, spendingMinor: 0 };
+  // Insights reads the same walk: per-tag spend, per-day flow and the largest
+  // expenses, over every matching row rather than the page.
+  const aggregates: Aggregates = emptyAggregates();
   // Where the next page resumes. Held separately from the scan position, which
   // the totals walk pushes well past the end of this page.
   let pageEndValue: unknown;
@@ -736,7 +742,13 @@ export const searchTransactions = onCall(async (req) => {
       } else {
         moreMatches = true;
       }
-      if (wantTotals) addToTotals(data, totals);
+      if (wantTotals) {
+        addToTotals(data, totals);
+        addToAggregates(data, aggregates, () => ({
+          id: doc.id,
+          ...jsonSafe(doc.data()),
+        }));
+      }
     }
     if (snap.size < SCAN_CHUNK) {
       exhausted = true;
@@ -772,6 +784,7 @@ export const searchTransactions = onCall(async (req) => {
     // `exact` is false when MAX_SCAN cut the walk short: the figures are a floor,
     // not a total, and the client says so rather than quoting them flat.
     totals: wantTotals ? { ...totals, exact: exhausted } : null,
+    aggregates: wantTotals ? aggregates : null,
   };
 });
 

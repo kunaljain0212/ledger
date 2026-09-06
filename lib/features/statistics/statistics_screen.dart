@@ -8,11 +8,15 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/firestore/shared_providers.dart';
+import '../../data/insights.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
+import '../../domain/txn_filters.dart';
+import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/transaction_row.dart';
+import '../../widgets/txn_filter_sheet.dart';
 import '../transactions/transactions_screen.dart';
 import 'chart_tooltip.dart';
 
@@ -33,8 +37,12 @@ class StatisticsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.watch(ledgerRepositoryProvider);
-    final stats = ref.watch(statisticsProvider);
-    final period = ref.watch(statsPeriodProvider);
+    final stats = ref.watch(insightsStatsProvider);
+    final filter = ref.watch(insightsFilterProvider);
+    // The flow figures come from a callable, so a filter change leaves the old
+    // numbers on screen until it answers. Shimmer them instead: a figure that
+    // silently belongs to the previous filter is worse than no figure.
+    final loading = ref.watch(insightsPayloadProvider).isLoading;
     final hidden = ref.watch(hiddenBalanceProvider);
     final splits = ref.watch(splitRowInfoProvider);
 
@@ -54,27 +62,75 @@ class StatisticsScreen extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Statistics', style: AppType.screenTitle),
               const SizedBox(height: 13),
+              // The same filters Activity uses, so a window like "the Axis card
+              // since the 15th" is expressible here too — the fixed period
+              // chips could only ever offer whole calendar months.
               SizedBox(
                 height: 32,
-                child: ListView.separated(
+                child: ListView(
                   scrollDirection: Axis.horizontal,
-                  itemCount: StatsPeriod.values.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 7),
-                  itemBuilder: (_, i) {
-                    final p = StatsPeriod.values[i];
-                    return LedgerChip(p.label,
-                        selected: period == p,
-                        onTap: () => ref.read(statsPeriodProvider.notifier).set(p));
-                  },
+                  children: [
+                    FiltersChip(
+                      // The window is already spelled out by the preset chips
+                      // beside it (and there is always one), so counting it here
+                      // would leave the chip permanently lit with a clear that
+                      // appears to do nothing.
+                      count: filter.activeCount -
+                          (filter.range != null ? 1 : 0),
+                      onTap: () async {
+                        final result = await showTxnFilterSheet(
+                          context,
+                          initial: filter,
+                          repo: repo,
+                          fields: const {
+                            FilterField.dateRange,
+                            FilterField.account,
+                            FilterField.tag,
+                          },
+                        );
+                        if (result != null) {
+                          ref.read(insightsFilterProvider.notifier).set(result);
+                        }
+                      },
+                      onClear: () =>
+                          ref.read(insightsFilterProvider.notifier).reset(),
+                    ),
+                    const SizedBox(width: 7),
+                    for (final p in const [
+                      RangePreset.thisMonth,
+                      RangePreset.lastMonth,
+                      RangePreset.threeMonths,
+                      RangePreset.sixMonths,
+                      RangePreset.thisYear,
+                    ]) ...[
+                      LedgerChip(p.label,
+                          selected: RangePreset.of(filter.range) == p,
+                          onTap: () => ref
+                              .read(insightsFilterProvider.notifier)
+                              .set(filter.copyWith(range: () => p.range()))),
+                      const SizedBox(width: 7),
+                    ],
+                  ],
                 ),
               ),
+              if (filter.narrowsBeyondDates) ...[
+                const SizedBox(height: 9),
+                Text(filterSummary(filter, repo),
+                    style: AppType.sans(11.5,
+                        height: 1.4, color: AppColors.textTertiary)),
+              ],
             ]),
           ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
-            child: _NetWorthHero(stats: stats, hidden: hidden),
-          ),
+          // Net worth is a position, not a sum over the filtered rows, so an
+          // account or tag filter would leave it answering a different question
+          // than the one on screen. Hidden rather than quietly wrong.
+          if (!filter.narrowsBeyondDates) ...[
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: _NetWorthHero(stats: stats, hidden: hidden),
+            ),
+          ],
           const SizedBox(height: 16),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -82,8 +138,9 @@ class StatisticsScreen extends ConsumerWidget {
               Expanded(
                   child: _MiniCard(
                       label: 'SAVINGS RATE',
-                      value: '${stats.summary.savingsRatePct}%',
-                      sub: period.label.toLowerCase())),
+                      value: '${stats.savingsRatePct}%',
+                      sub: stats.rangeLabel.toLowerCase(),
+                      loading: loading)),
               const SizedBox(width: 9),
               Expanded(
                   child: _MiniCard(
@@ -91,7 +148,8 @@ class StatisticsScreen extends ConsumerWidget {
                       value: hidden
                           ? MoneyFormatter.hiddenMask
                           : MoneyFormatter.magnitude(Money(stats.avgDailyMinor)),
-                      sub: '${stats.daysRecorded} days')),
+                      sub: '${stats.daysRecorded} days',
+                      loading: loading)),
             ]),
           ),
           const SizedBox(height: 22),
@@ -99,17 +157,21 @@ class StatisticsScreen extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               SectionHeader('Spending by tag',
-                  trailing:
-                      '${hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(Money(stats.spendTotalMinor))} total'),
-              if (stats.tagSpends.isEmpty)
-                const _EmptyNote('No spending recorded this month yet.')
+                  trailing: loading
+                      ? null
+                      : '${hidden ? MoneyFormatter.hiddenMask : MoneyFormatter.magnitude(Money(stats.spendTotalMinor))} total'),
+              if (loading)
+                const _ShimmerBars()
+              else if (stats.tagSpends.isEmpty)
+                const _EmptyNote('No spending recorded in this period yet.')
               else
                 _TagSpendCard(
                     tags: stats.tagSpends,
                     total: stats.spendTotalMinor,
                     maxVal: maxTag,
                     hidden: hidden,
-                    onOpenActivity: onOpenActivity),
+                    onOpenActivity: onOpenActivity,
+                    filter: filter),
               const SizedBox(height: 9),
               Text(
                 'Percentage changes compare with the equally long period before this one. Transfers and balance corrections are excluded. Card purchases count on the purchase date; card payments are transfers and are not counted again.',
@@ -128,14 +190,31 @@ class StatisticsScreen extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const SectionHeader('Income vs spending'),
+              SectionHeader('Income vs spending',
+                  trailing: loading ? null : stats.rangeLabel),
               SurfaceCard(
                 padding: const EdgeInsets.all(15),
-                child: _IncomeVsSpending(months: stats.months, hidden: hidden),
+                child: loading
+                    ? const _ShimmerChart()
+                    : _IncomeVsSpending(months: stats.buckets, hidden: hidden),
               ),
             ]),
           ),
-          if (stats.largest.isNotEmpty) ...[
+          if (loading) ...[
+            const SizedBox(height: 22),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                    SectionHeader('Largest expenses'),
+                    SurfaceCard(
+                        clip: true,
+                        padding: EdgeInsets.zero,
+                        child: ShimmerRows(rows: 3)),
+                  ]),
+            ),
+          ] else if (stats.largest.isNotEmpty) ...[
             const SizedBox(height: 22),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -184,6 +263,7 @@ class StatisticsScreen extends ConsumerWidget {
               ]),
             ),
           ],
+          if (!filter.narrowsBeyondDates) ...[
           const SizedBox(height: 22),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
@@ -223,6 +303,19 @@ class StatisticsScreen extends ConsumerWidget {
               ),
             ]),
           ),
+          ],
+          if (!stats.exact) ...[
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+              child: Text(
+                  'This window is bigger than the database will count in one '
+                  'pass, so these figures are a floor — narrow the range for '
+                  'exact numbers.',
+                  style: AppType.sans(11,
+                      height: 1.5, color: AppColors.textTertiary)),
+            ),
+          ],
         ],
       ),
     );
@@ -296,7 +389,7 @@ class _NetWorthHeroState extends State<_NetWorthHero> {
       padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(color: AppColors.inkCard, borderRadius: BorderRadius.circular(18)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('NET WORTH · ${stats.periodLabel.toUpperCase()}',
+        Text('NET WORTH · ${stats.rangeLabel.toUpperCase()}',
             style: AppType.sans(10.5,
                 weight: FontWeight.w500,
                 color: AppColors.textOnInk.withValues(alpha: .55),
@@ -667,10 +760,18 @@ class _IncomeVsSpendingState extends State<_IncomeVsSpending> {
 }
 
 class _MiniCard extends StatelessWidget {
-  const _MiniCard({required this.label, required this.value, required this.sub});
+  const _MiniCard(
+      {required this.label,
+      required this.value,
+      required this.sub,
+      this.loading = false});
   final String label;
   final String value;
   final String sub;
+
+  /// Shimmer the figure, keep the label: the card's identity doesn't change
+  /// while its number is being fetched, so only the number should move.
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -682,11 +783,102 @@ class _MiniCard extends StatelessWidget {
             style: AppType.sans(10.5,
                 weight: FontWeight.w500, color: AppColors.textTertiary, letterSpacing: .5)),
         const SizedBox(height: 5),
-        Text(value, style: AppType.sans(19, weight: FontWeight.w600, numeric: true)),
+        if (loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: ShimmerBox(width: 64, height: 19),
+          )
+        else
+          Text(value,
+              style: AppType.sans(19, weight: FontWeight.w600, numeric: true)),
         const SizedBox(height: 2),
-        Text(sub, style: AppType.sans(10.5, color: AppColors.textTertiary)),
+        if (loading)
+          const ShimmerBox(width: 46, height: 9)
+        else
+          Text(sub, style: AppType.sans(10.5, color: AppColors.textTertiary)),
       ]),
     );
+  }
+}
+
+/// Stand-in for the ranked tag bars while their figures are in flight.
+class _ShimmerBars extends StatelessWidget {
+  const _ShimmerBars();
+
+  /// As many rows as the real card shows before its "Other" fold.
+  static const bars = Statistics.topTagCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return SurfaceCard(
+      padding: const EdgeInsets.all(15),
+      child: Column(children: [
+        for (var i = 0; i < bars; i++) ...[
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Expanded(child: ShimmerBox(width: 90, height: 11)),
+              const SizedBox(width: 8),
+              const ShimmerBox(width: 54, height: 11),
+            ]),
+            const SizedBox(height: 7),
+            // The bars shorten down the ranking, so the placeholder reads as a
+            // ranking rather than as a block of identical rows.
+            FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1 - i * 0.15,
+              child: const ShimmerBox(width: double.infinity, height: 8),
+            ),
+          ]),
+          if (i != bars - 1) const SizedBox(height: 13),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Stand-in for the income-vs-spending bars, same height as the real chart so
+/// the page doesn't jump when the figures land.
+class _ShimmerChart extends StatelessWidget {
+  const _ShimmerChart();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      SizedBox(
+        height: 120,
+        child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var i = 0; i < 6; i++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          ShimmerBox(
+                              width: double.infinity,
+                              height: 40 + (i.isEven ? 34 : 12),
+                              radius: 4),
+                          const SizedBox(height: 6),
+                          const ShimmerBox(width: 22, height: 8),
+                        ]),
+                  ),
+                ),
+            ]),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.only(top: 12),
+        decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: AppColors.hairline))),
+        child: Row(children: const [
+          ShimmerBox(width: 60, height: 9),
+          SizedBox(width: 14),
+          ShimmerBox(width: 66, height: 9),
+        ]),
+      ),
+    ]);
   }
 }
 
@@ -700,6 +892,7 @@ class _TagSpendCard extends StatefulWidget {
     required this.maxVal,
     required this.hidden,
     required this.onOpenActivity,
+    required this.filter,
   });
 
   final List<TagSpend> tags;
@@ -707,6 +900,10 @@ class _TagSpendCard extends StatefulWidget {
   final int maxVal;
   final bool hidden;
   final ValueChanged<ActivityViewRequest>? onOpenActivity;
+
+  /// Passed to Activity with the tag, so the rows it opens on are the ones this
+  /// bar was drawn from — the same window and the same account.
+  final TxnFilters filter;
 
   @override
   State<_TagSpendCard> createState() => _TagSpendCardState();
@@ -729,8 +926,11 @@ class _TagSpendCardState extends State<_TagSpendCard> {
         maxVal: widget.maxVal,
         hidden: widget.hidden,
         color: Color(b.colorArgb),
-        onTap: () => widget.onOpenActivity
-            ?.call(ActivityViewRequest(tagIds: b.tagIds, tagLabel: b.label)));
+        onTap: () => widget.onOpenActivity?.call(ActivityViewRequest(
+            tagIds: b.tagIds,
+            tagLabel: b.label,
+            range: widget.filter.range,
+            accountId: widget.filter.accountId)));
 
     return SurfaceCard(
       padding: const EdgeInsets.all(15),

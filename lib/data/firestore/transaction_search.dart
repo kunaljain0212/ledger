@@ -159,25 +159,61 @@ class TxnTotals {
       );
 }
 
+/// One day's in/out, keyed by date in [TxnAggregates.byDay].
+class DayFlow {
+  const DayFlow(this.incomeMinor, this.spendingMinor);
+  final int incomeMinor;
+  final int spendingMinor;
+}
+
+/// The Insights figures for a criteria set, folded by the server over the same
+/// walk that produces [TxnTotals] — so a filtered Insights screen costs the
+/// reads it already pays for the header rather than a second pass.
+///
+/// [byDay] is deliberately day-granular: the client buckets it into days, weeks
+/// or months depending on how long the window is.
+class TxnAggregates {
+  const TxnAggregates({
+    this.byTag = const {},
+    this.byDay = const {},
+    this.largest = const [],
+  });
+
+  /// Spend per tag id; untagged rows are keyed [uncategorizedTag].
+  final Map<String, int> byTag;
+  final Map<DateTime, DayFlow> byDay;
+
+  /// Biggest expenses by this user's own share, largest first.
+  final List<LedgerTransaction> largest;
+
+  /// The key the server files untagged spend under (`search.ts`'s `UNCAT`).
+  static const uncategorizedTag = '_uncat';
+}
+
 class TxnPage {
   const TxnPage({
     required this.rows,
     this.nextCursor,
     this.degraded = false,
     this.totals,
+    this.aggregates,
   });
 
   const TxnPage.empty()
       : rows = const [],
         nextCursor = null,
         degraded = false,
-        totals = null;
+        totals = null,
+        aggregates = null;
 
   final List<LedgerTransaction> rows;
 
   /// Set on the first page of a result set only; later pages inherit it, and it
   /// is null when the server predates this field.
   final TxnTotals? totals;
+
+  /// The Insights figures for these criteria. First page only, like [totals].
+  final TxnAggregates? aggregates;
 
   /// Null when the server has nothing left to return.
   final String? nextCursor;
@@ -229,6 +265,30 @@ class TransactionSearchService implements TransactionSearchApi {
             exact: t['exact'] as bool? ?? true,
           ),
         // Absent on later pages, and on a server deployed before totals existed.
+        _ => null,
+      },
+      aggregates: switch (data['aggregates']) {
+        final Map<Object?, Object?> a => TxnAggregates(
+            byTag: {
+              for (final e in ((a['byTag'] as Map?) ?? const {}).entries)
+                e.key as String: (e.value as num).toInt(),
+            },
+            byDay: {
+              for (final e in ((a['byDay'] as Map?) ?? const {}).entries)
+                DateTime.parse(e.key as String): DayFlow(
+                  ((e.value as Map)['i'] as num?)?.toInt() ?? 0,
+                  ((e.value as Map)['s'] as num?)?.toInt() ?? 0,
+                ),
+            },
+            largest: [
+              for (final row in ((a['largest'] as List?) ?? const []))
+                if (row is Map)
+                  LedgerTransaction.fromMap(
+                    (row['id'] as String?) ?? '',
+                    row.cast<String, dynamic>(),
+                  ),
+            ],
+          ),
         _ => null,
       },
     );

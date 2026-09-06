@@ -22,7 +22,7 @@ The design copy states the app is **local-only with no cloud backup**. Per the e
 | 2 | Home dashboard | shell tab 0 · `features/home` | ✅ Built (derived net worth, income/spending, accounts, recent) |
 | 3 | Accounts | shell tab 1 · `features/accounts` | ✅ Built (grouped, filters, card utilisation) |
 | 4 | Statistics | shell tab 2 · `features/statistics` | ◑ Foundation (period bar, net-worth sparkline + summary, tag bars) |
-| 5 | Transactions | shell tab 3 · `features/transactions` | ✅ Built (day grouping, filters, in/out header, pagination affordance) |
+| 5 | Transactions | shell tab 3 · `features/transactions` | ✅ Built (day grouping, shared filter sheet, month summary card, pagination affordance) |
 | 6 | Add transaction | `/add` · `features/transactions` | ✅ Built (amount-first keypad, type segments, card note logic pending) |
 | 7 | Account detail (bank) | — | ⬜ Phase 3 |
 | 8 | Update balance / reconcile | — | ⬜ Phase 3 |

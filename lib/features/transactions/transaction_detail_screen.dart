@@ -269,8 +269,11 @@ class TransactionDetailScreen extends ConsumerWidget {
                           (txn.kind == TransactionKind.transfer
                               ? 'Transfer'
                               : 'Uncategorized'),
-                      onTap: shared
-                          ? () => _pickPrivateTag(context, ref, repo, txn)
+                      // A locked row still owns its category: the tag is
+                      // bookkeeping of my own, and changing it moves no money —
+                      // no statement total or split share depends on it.
+                      onTap: shared || statementLocked
+                          ? () => _pickTag(context, ref, repo, txn)
                           : null,
                     ),
                     if (txn.description?.isNotEmpty ?? false)
@@ -563,7 +566,7 @@ class TransactionDetailScreen extends ConsumerWidget {
                             ? canEditShared
                                   ? 'Split expense — edit its amount and split here, or change only your private category above.'
                                   : 'Split expense — only the payer can change the split. The category above is private to you.'
-                            : 'Part of a generated card statement — editing or deleting is blocked; record an adjustment on the current cycle instead.',
+                            : 'Part of a generated card statement — its amount and account are fixed; record an adjustment on the current cycle instead. The category above is still yours to change.',
                         style: AppType.sans(
                           11,
                           height: 1.4,
@@ -581,7 +584,7 @@ class TransactionDetailScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _pickPrivateTag(
+  Future<void> _pickTag(
     BuildContext context,
     WidgetRef ref,
     LedgerRepository repo,

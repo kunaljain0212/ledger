@@ -5,6 +5,7 @@ import 'package:ledger/core/theme/app_theme.dart';
 import 'package:ledger/data/firestore/firebase_providers.dart';
 import 'package:ledger/data/firestore/transaction_search.dart';
 import 'package:ledger/data/ledger_data.dart';
+import 'package:ledger/data/insights.dart';
 import 'package:ledger/data/ledger_repository.dart';
 import 'package:ledger/data/providers.dart';
 import 'package:ledger/domain/enums.dart';
@@ -84,8 +85,9 @@ Future<void> _pump(
   WidgetTester tester, {
   required TransactionSearchApi? api,
   required LedgerRepository repo,
+  double width = 430,
 }) async {
-  tester.view.physicalSize = const Size(430, 1400);
+  tester.view.physicalSize = Size(width, 1400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(ProviderScope(
@@ -95,6 +97,10 @@ Future<void> _pump(
       // is only shown to signed-in users.
       authUidProvider.overrideWithValue('u1'),
       transactionSearchProvider.overrideWithValue(api),
+      // The month summary card runs its own query. Stubbed out here so the fake
+      // API answers the list and nothing else — the card's independence from the
+      // list's filters is what it is for, and is tested separately.
+      monthToDateTotalsProvider.overrideWith((ref) async => null),
     ],
     child: MaterialApp(
       theme: AppTheme.light(),
@@ -122,17 +128,17 @@ void main() {
   testWidgets('filters, sort and search travel to the server as criteria',
       (tester) async {
     final api = _FakeSearch([const TxnPage(rows: [])]);
-    await _pump(tester, api: api, repo: _repo());
+    // Wide enough that the whole chip row is on screen: Filters and Sort lead it
+    // now, so "Split" sits past the right edge of a phone.
+    await _pump(tester, api: api, repo: _repo(), width: 900);
 
     // Kind chip.
     await tester.tap(find.text('Split'));
     await tester.pumpAndSettle();
-    // Sort, through the filter sheet.
-    await tester.tap(find.byIcon(Icons.tune));
+    // Sort has its own chip now, and commits on tap.
+    await tester.tap(find.text('Sort'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Highest amount first'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
     // Text search — "dining" matches a tag name, so its id rides along.
     await tester.tap(find.byIcon(Icons.search));
@@ -210,11 +216,12 @@ void main() {
     ]);
     await _pump(tester, api: api, repo: _repo());
 
-    expect(find.text('MATCHING TRANSACTIONS'), findsOneWidget);
     expect(find.text('12 of 118'), findsOneWidget);
-    // Figures come from the server's count, not from summing the 12 loaded rows.
-    expect(find.textContaining('2,43,554'), findsOneWidget);
-    expect(find.textContaining('45,371'), findsOneWidget);
+    // In/out figures are not the list's business any more: they described
+    // "whatever is filtered", which is a number nobody could name. The month
+    // card owns them, over its own window.
+    expect(find.textContaining('2,43,554'), findsNothing);
+    expect(find.textContaining('45,371'), findsNothing);
   });
 
   testWidgets('a count cut short by the scan ceiling is marked as a floor',
@@ -239,7 +246,6 @@ void main() {
     ]);
     await _pump(tester, api: api, repo: _repo());
 
-    expect(find.text('SHOWN TRANSACTIONS'), findsOneWidget);
     expect(find.text('1 loaded · scroll for older'), findsOneWidget);
   });
 

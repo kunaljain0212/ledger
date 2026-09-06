@@ -222,7 +222,7 @@ class StatementDetailScreen extends ConsumerWidget {
                     ]),
                   ),
                 const SizedBox(height: 10),
-                Text('Editing or deleting a transaction in a generated statement is blocked — record an adjustment on the current cycle instead.',
+                Text('A transaction in a generated statement keeps its amount and account — record an adjustment on the current cycle instead. Categories can still be changed from the transaction.',
                     style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary)),
               ]),
             ),

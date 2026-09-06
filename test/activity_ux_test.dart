@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,8 @@ import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/domain/models/recurring_rule.dart';
 import 'package:ledger/features/recurring/recurring_screen.dart';
 import 'package:ledger/features/shell/app_shell.dart';
+import 'package:ledger/features/home/home_screen.dart';
+import 'package:ledger/features/statistics/statistics_screen.dart';
 import 'package:ledger/features/transactions/transactions_screen.dart';
 
 Widget _host(Widget child, {LedgerRepository? repo}) => ProviderScope(
@@ -27,6 +30,16 @@ List<String?> _titles(WidgetTester tester) => tester
     .map((t) => t.data)
     .where((d) => d != null && RegExp(r'^Expense \d+$').hasMatch(d))
     .toList();
+
+Future<void> pumpShell(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(430, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(ProviderScope(
+    child: MaterialApp(theme: AppTheme.light(), home: const AppShell()),
+  ));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   group('tapping the active tab scrolls it home', () {
@@ -47,14 +60,9 @@ void main() {
               matching: find.byType(Scrollable))
           .first;
 
-      // Switch to Activity. It opens on the current month, and the fixture's
-      // entries are older, so drop that window to get a list long enough to
-      // scroll at all.
+      // Switch to Activity. It opens unfiltered, so the whole fixture ledger is
+      // there and the list is long enough to scroll.
       await tester.tap(find.text('Activity'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.descendant(
-          of: find.byType(TransactionsScreen),
-          matching: find.byIcon(Icons.close)));
       await tester.pumpAndSettle();
       await tester.drag(list, const Offset(0, -320));
       await tester.pumpAndSettle();
@@ -96,11 +104,10 @@ void main() {
         );
 
     Future<void> pickSort(WidgetTester tester, String label) async {
-      await tester.tap(find.byIcon(Icons.tune));
+      await tester.tap(find.text('Sort'));
       await tester.pumpAndSettle();
+      // The sort sheet commits on tap — there is nothing else in it to confirm.
       await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
     }
 
@@ -149,27 +156,21 @@ void main() {
     await tester.pumpWidget(_host(const TransactionsScreen(),
         repo: InMemoryLedgerRepository(LedgerData.sample())));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.tune));
+    await tester.tap(find.text('Filters'));
     await tester.pumpAndSettle();
 
-    final title = find.text('Filter & sort');
-    final top = tester.getTopLeft(title).dy;
-    // Header is on screen, and the whole sheet fits in 70% of the viewport.
-    expect(top, greaterThan(0));
-    expect(top, greaterThan(height * 0.3 - 1));
-    // Apply is pinned, so a long filter list can never hide it.
-    expect(tester.getBottomLeft(find.text('Apply')).dy, lessThan(height));
-
-    // Scrolling happens inside the sheet: the criteria move, the header doesn't.
-    final sheetList = find
-        .descendant(
-            of: find.byType(SingleChildScrollView),
-            matching: find.byType(Column))
-        .first;
-    await tester.drag(sheetList, const Offset(0, -200));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(title).dy, top);
-    expect(find.text('Apply'), findsOneWidget);
+    // The sheet's own header, not the chip that opened it.
+    final title = find.text('Filters').last;
+    expect(tester.getTopLeft(title).dy, greaterThan(0));
+    // Commit and reset are both pinned outside the scrolling criteria, so a
+    // long filter list can never hide either one.
+    final apply = find.byKey(const Key('filterSheetApply'));
+    expect(tester.getBottomLeft(apply).dy, lessThan(height));
+    expect(tester.getTopLeft(apply).dy,
+        greaterThan(tester.getTopLeft(title).dy));
+    expect(find.byKey(const Key('filterSheetReset')), findsOneWidget);
+    // Sort moved out of this sheet and onto its own chip.
+    expect(find.text('Highest amount first'), findsNothing);
   });
 
   group('recurring schedules can be deleted', () {
@@ -242,6 +243,89 @@ void main() {
       await tester.tap(find.text('Keep it'));
       await tester.pumpAndSettle();
       expect(answer, isFalse);
+    });
+  });
+
+  group('the shell keeps handing its tabs fresh arguments', () {
+    testWidgets('a request from Home reaches the Activity tab',
+        (tester) async {
+      await pumpShell(tester);
+      tester
+          .widget<HomeScreen>(find.byType(HomeScreen))
+          .onOpenActivity
+          ?.call(const ActivityViewRequest(kindFilter: 'Expenses'));
+      await tester.pumpAndSettle();
+
+      expect(
+          tester
+              .widget<TransactionsScreen>(find.byType(TransactionsScreen))
+              .request
+              .kindFilter,
+          'Expenses');
+    });
+  });
+
+  group('Insights drills into a filtered list', () {
+    /// Fires the callback Insights hands its chart taps to, without depending on
+    /// which tags the fixture ledger happens to contain.
+    Future<void> drill(WidgetTester tester) async {
+      tester
+          .widget<StatisticsScreen>(find.byType(StatisticsScreen))
+          .onOpenActivity
+          ?.call(const ActivityViewRequest(kindFilter: 'Expenses'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the drill-down is a route, and the bottom bar survives it',
+        (tester) async {
+      await pumpShell(tester);
+      await tester.tap(find.text('Insights'));
+      await tester.pumpAndSettle();
+
+      await drill(tester);
+
+      // A list pushed over the tabs — a real route, which is what gives it the
+      // iOS edge-swipe back gesture. The tab's own list is offstage beneath it.
+      expect(find.byIcon(Icons.adaptive.arrow_back), findsOneWidget);
+      expect(find.byType(StatisticsScreen, skipOffstage: false), findsOneWidget);
+      // The tabs stay reachable underneath.
+      expect(find.text('Insights'), findsWidgets);
+
+      await tester.tap(find.byIcon(Icons.adaptive.arrow_back));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.adaptive.arrow_back), findsNothing);
+      expect(find.byType(StatisticsScreen), findsOneWidget);
+    });
+
+    testWidgets('on iOS the edge swipe backs out of it', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await pumpShell(tester);
+      await tester.tap(find.text('Insights'));
+      await tester.pumpAndSettle();
+      await drill(tester);
+      expect(find.byIcon(Icons.adaptive.arrow_back), findsOneWidget);
+
+      // The gesture the whole push exists for: drag in from the left edge.
+      await tester.dragFrom(const Offset(3, 400), const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.adaptive.arrow_back), findsNothing);
+      expect(find.byType(StatisticsScreen), findsOneWidget);
+      // Cleared here rather than in a tear-down: the framework asserts the
+      // foundation debug vars are unset the moment the body returns.
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('tapping any tab dismisses it', (tester) async {
+      await pumpShell(tester);
+      await tester.tap(find.text('Insights'));
+      await tester.pumpAndSettle();
+      await drill(tester);
+      expect(find.byIcon(Icons.adaptive.arrow_back), findsOneWidget);
+
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.adaptive.arrow_back), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
     });
   });
 }

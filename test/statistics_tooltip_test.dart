@@ -9,10 +9,26 @@ import 'package:ledger/domain/enums.dart';
 import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/domain/models/recurring_rule.dart';
 import 'package:ledger/domain/models/tag.dart';
+import 'package:ledger/data/insights.dart';
+import 'package:ledger/domain/txn_filters.dart';
 import 'package:ledger/features/statistics/statistics_screen.dart';
 import 'package:ledger/widgets/money_text.dart';
 
-Widget _host(Widget child) => ProviderScope(
+/// Pins the Insights window, so a test asserts against the period it means
+/// rather than whatever "this month" happens to be on the day it runs.
+class _PinnedFilter extends InsightsFilterNotifier {
+  _PinnedFilter(this.filter);
+  final TxnFilters filter;
+
+  @override
+  TxnFilters build() => filter;
+}
+
+Widget _host(Widget child, {TxnFilters? filter}) => ProviderScope(
+      overrides: [
+        if (filter != null)
+          insightsFilterProvider.overrideWith(() => _PinnedFilter(filter)),
+      ],
       child: MaterialApp(
         theme: AppTheme.light(),
         home: Scaffold(body: child),
@@ -30,7 +46,10 @@ void main() {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(_host(const StatisticsScreen()));
+    // Six months of monthly bars: the fixtures span more than one month, and a
+    // monthly ranking is what the bar chart's month-over-month tooltip is about.
+    await tester.pumpWidget(_host(const StatisticsScreen(),
+        filter: TxnFilters(range: RangePreset.sixMonths.range())));
     await tester.pumpAndSettle();
   }
 
@@ -200,7 +219,14 @@ void main() {
     tester.view.physicalSize = const Size(430, 2600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    final prevMonth = DateTime(currentMonth.year, currentMonth.month - 1, 4);
+    // Pin a complete current-month window. The screen's default is month-to-date,
+    // whose equally-long comparison window may only cover the tail of the prior
+    // month and would make a fixture on its 4th unrelated to this assertion.
+    final range = DateTimeRange(
+      start: currentMonth,
+      end: DateTime(currentMonth.year, currentMonth.month + 1, 0),
+    );
+    final prevMonth = previousWindow(range).start;
     final repo = InMemoryLedgerRepository(LedgerData(
       accounts: const [],
       subAccounts: const [],
@@ -231,7 +257,12 @@ void main() {
     ));
 
     await tester.pumpWidget(ProviderScope(
-      overrides: [ledgerRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        ledgerRepositoryProvider.overrideWithValue(repo),
+        insightsFilterProvider.overrideWith(
+          () => _PinnedFilter(TxnFilters(range: range)),
+        ),
+      ],
       child: MaterialApp(
         theme: AppTheme.light(),
         home: const Scaffold(body: StatisticsScreen()),

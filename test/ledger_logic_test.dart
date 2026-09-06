@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ledger/data/firestore/transaction_writer.dart';
 import 'package:ledger/data/ledger_repository.dart';
@@ -10,6 +11,7 @@ import 'package:ledger/domain/models/recurring_rule.dart';
 import 'package:ledger/domain/models/tag.dart';
 import 'package:ledger/domain/recurrence.dart';
 import 'package:ledger/domain/shared/split_math.dart';
+import 'package:ledger/domain/txn_filters.dart';
 
 AccountRef _ref(String a, String s) => AccountRef(accountId: a, subAccountId: s);
 
@@ -24,6 +26,13 @@ LedgerTransaction _txn(TransactionKind kind,
       source: src,
       destination: dst,
     );
+
+/// The whole calendar month — what `Statistics.from(month:)` used to mean before
+/// the window became a day range.
+DateTimeRange monthRange(int year, int month, [int? throughMonth]) =>
+    DateTimeRange(
+        start: DateTime(year, month),
+        end: DateTime(year, (throughMonth ?? month) + 1, 0));
 
 void main() {
   group('balance deltas (financial invariants)', () {
@@ -174,13 +183,13 @@ void main() {
 
     test('utilisation counts real debt against the limit', () {
       final repo = InMemoryLedgerRepository(data(cardBalanceMinor: -2500000));
-      final stats = Statistics.from(repo, month: DateTime(2026, 7));
+      final stats = Statistics.from(repo, range: monthRange(2026, 7));
       expect(stats.cardUtilPct, 25);
     });
 
     test('utilisation clamps at 0 for a card in credit (never inflates)', () {
       final repo = InMemoryLedgerRepository(data(cardBalanceMinor: 2500000));
-      final stats = Statistics.from(repo, month: DateTime(2026, 7));
+      final stats = Statistics.from(repo, range: monthRange(2026, 7));
       expect(stats.cardUtilPct, 0);
     });
 
@@ -241,21 +250,63 @@ void main() {
     });
   });
 
-  group('StatsPeriod.range', () {
-    final anchor = DateTime(2026, 7);
-    test('this month is a single-month window', () {
-      expect(StatsPeriod.thisMonth.range(anchor), (anchor, anchor));
+  group('RangePreset', () {
+    final now = DateTime(2026, 7, 15);
+    test('this month runs from the 1st to today, not to month end', () {
+      final r = RangePreset.thisMonth.range(now);
+      expect(r.start, DateTime(2026, 7));
+      expect(r.end, DateTime(2026, 7, 15));
     });
-    test('last month steps back one month, inclusive', () {
-      expect(StatsPeriod.lastMonth.range(anchor),
-          (DateTime(2026, 6), DateTime(2026, 6)));
+    test('last month is the whole previous calendar month', () {
+      final r = RangePreset.lastMonth.range(now);
+      expect(r.start, DateTime(2026, 6));
+      expect(r.end, DateTime(2026, 6, 30));
     });
-    test('6 months spans the trailing half-year up to the anchor', () {
-      expect(StatsPeriod.sixMonths.range(anchor),
-          (DateTime(2026, 2), anchor));
+    test('6 months spans the trailing half-year up to today', () {
+      expect(RangePreset.sixMonths.range(now).start, DateTime(2026, 2));
     });
-    test('this year starts in January of the anchor year', () {
-      expect(StatsPeriod.thisYear.range(anchor), (DateTime(2026, 1), anchor));
+    test('this year starts in January', () {
+      expect(RangePreset.thisYear.range(now).start, DateTime(2026, 1));
+    });
+    test('recognises its own ranges, and nothing else', () {
+      expect(RangePreset.of(RangePreset.last7.range(now), now),
+          RangePreset.last7);
+      expect(
+          RangePreset.of(
+              DateTimeRange(
+                  start: DateTime(2026, 7, 15), end: DateTime(2026, 7, 28)),
+              now),
+          isNull);
+    });
+  });
+
+  group('previousWindow', () {
+    test('is the same number of days, ending the day before', () {
+      // 15–28 Aug is 14 days, so it compares with 1–14 Aug.
+      final prev = previousWindow(DateTimeRange(
+          start: DateTime(2026, 8, 15), end: DateTime(2026, 8, 28)));
+      expect(prev.start, DateTime(2026, 8));
+      expect(prev.end, DateTime(2026, 8, 14));
+    });
+  });
+
+  group('flowBuckets', () {
+    test('one bar per day for a short window, gaps kept', () {
+      final b = flowBuckets(
+        DateTimeRange(start: DateTime(2026, 8, 1), end: DateTime(2026, 8, 3)),
+        {DateTime(2026, 8, 2): (0, 5000)},
+      );
+      expect(b.map((m) => m.label).toList(), ['1', '2', '3']);
+      expect(b.map((m) => m.spendingMinor).toList(), [0, 5000, 0]);
+    });
+    test('one bar per calendar month once the window passes a season', () {
+      final b = flowBuckets(
+        DateTimeRange(start: DateTime(2026, 1), end: DateTime(2026, 12, 31)),
+        {DateTime(2026, 3, 4): (100, 200)},
+      );
+      expect(b.length, 12);
+      expect(b[2].label, 'Mar');
+      expect(b[2].spendingMinor, 200);
     });
   });
 
@@ -338,7 +389,7 @@ void main() {
             destination: _ref('bank', 'sav')),
       ],
     ));
-    final stats = Statistics.from(repo, month: DateTime(2026, 7));
+    final stats = Statistics.from(repo, range: monthRange(2026, 7));
 
     test('every spending tag is returned ranked, no Other bucket', () {
       expect(stats.tagSpends.map((t) => t.label).toList(),
@@ -391,15 +442,14 @@ void main() {
               tagId: 'gym'),
         ],
       ));
-      final july = Statistics.from(repo, month: DateTime(2026, 7));
+      final july = Statistics.from(repo, range: monthRange(2026, 7));
       final dining = july.tagSpends.firstWhere((t) => t.label == 'Dining');
       expect(dining.minor, 15000);
       expect(dining.prevMinor, 10000);
       expect(july.tagSpends.firstWhere((t) => t.label == 'Gym').prevMinor, 0);
 
       // A 2-month window (Jun–Jul) compares against Apr–May, which is empty.
-      final twoMonths = Statistics.from(repo,
-          month: DateTime(2026, 7), startMonth: DateTime(2026, 6));
+      final twoMonths = Statistics.from(repo, range: monthRange(2026, 6, 7));
       expect(twoMonths.tagSpends.firstWhere((t) => t.label == 'Dining').prevMinor, 0);
     });
   });
@@ -436,7 +486,7 @@ void main() {
           transactions: const [],
           recurringRules: rules,
         )),
-        month: DateTime(2026, 7),
+        range: monthRange(2026, 7),
         now: DateTime(2026, 7, 10, 12));
 
     test('counts every occurrence due before the window ends', () {
@@ -493,7 +543,7 @@ void main() {
             transactions: const [],
             recurringRules: [rule('rent')],
           )),
-          month: DateTime(2026, 6),
+          range: monthRange(2026, 6),
           now: DateTime(2026, 7, 10, 12));
       expect(stats.upcoming, isEmpty);
     });

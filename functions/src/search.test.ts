@@ -2,7 +2,10 @@ import {
   Criteria,
   Totals,
   TxnLike,
+  UNCAT,
+  addToAggregates,
   addToTotals,
+  emptyAggregates,
   decodeCursor,
   derivedFields,
   derivedUnchanged,
@@ -280,5 +283,80 @@ describe("addToTotals", () => {
       { kind: "settlement", amountMinor: 1080 },
     ]);
     expect(t).toEqual({ count: 3, incomeMinor: 0, spendingMinor: 0 });
+  });
+});
+
+describe("addToAggregates — the Insights numbers, off the same walk", () => {
+  const fold = (rows: Partial<TxnLike>[]) => {
+    const agg = emptyAggregates();
+    for (const r of rows) addToAggregates(txn(r), agg);
+    return agg;
+  };
+
+  it("buckets spend by tag, counting only this user's share of a split", () => {
+    const agg = fold([
+      { tagId: "dine", amountMinor: 5000 },
+      { tagId: "dine", amountMinor: 8000, personalShareMinor: 2000 },
+      { tagId: "rent", amountMinor: 100000 },
+    ]);
+    expect(agg.byTag).toEqual({ dine: 7000, rent: 100000 });
+  });
+
+  it("files untagged spend under UNCAT rather than dropping it", () => {
+    expect(fold([{ tagId: null, amountMinor: 5000 }]).byTag).toEqual({
+      [UNCAT]: 5000,
+    });
+  });
+
+  it("nets a refund off its tag and off the day's spending", () => {
+    const agg = fold([
+      { tagId: "dine", amountMinor: 5000, date: "2026-07-25" },
+      { kind: "refund", tagId: "dine", amountMinor: 2000, date: "2026-07-25" },
+    ]);
+    expect(agg.byTag).toEqual({ dine: 3000 });
+    expect(agg.byDay).toEqual({ "2026-07-25": { i: 0, s: 3000 } });
+  });
+
+  it("keys the day flow by date alone, ignoring any time component", () => {
+    const agg = fold([
+      { kind: "income", amountMinor: 400000, date: "2026-07-01T00:00:00.000" },
+      { amountMinor: 5000, date: "2026-07-02" },
+    ]);
+    expect(agg.byDay).toEqual({
+      "2026-07-01": { i: 400000, s: 0 },
+      "2026-07-02": { i: 0, s: 5000 },
+    });
+  });
+
+  it("leaves transfers, settlements and corrections out of every bucket", () => {
+    const agg = fold([
+      { kind: "transfer", amountMinor: 100000 },
+      { kind: "adjustment", amountMinor: 70000 },
+      { kind: "settlement", amountMinor: 1080 },
+    ]);
+    expect(agg).toEqual(emptyAggregates());
+  });
+
+  it("keeps the three biggest expenses, ranked by share not face value", () => {
+    const agg = fold([
+      { id: "a", amountMinor: 1000 },
+      { id: "b", amountMinor: 900000, personalShareMinor: 500 },
+      { id: "c", amountMinor: 4000 },
+      { id: "d", amountMinor: 3000 },
+      { id: "e", amountMinor: 2000 },
+    ]);
+    expect(agg.largest.map((r) => r.id)).toEqual(["c", "d", "e"]);
+  });
+
+  it("serializes a row only when it places", () => {
+    const agg = emptyAggregates();
+    let built = 0;
+    for (const minor of [4000, 3000, 2000, 100]) {
+      addToAggregates(txn({ amountMinor: minor }), agg, () => {
+        built++;
+        return { amountMinor: minor };
+      });
+    }
+    expect(built).toBe(3);
   });
 });

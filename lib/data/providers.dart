@@ -44,50 +44,6 @@ final summaryProvider = Provider<NetWorthSummary>((ref) {
   return NetWorthSummary.from(repo, month: currentMonth);
 });
 
-/// The window the Statistics screen summarises. Each resolves to an inclusive
-/// `[startMonth, endMonth]` range anchored at [currentMonth].
-enum StatsPeriod {
-  thisMonth('This month'),
-  lastMonth('Last month'),
-  threeMonths('3 months'),
-  sixMonths('6 months'),
-  thisYear('This year');
-
-  const StatsPeriod(this.label);
-  final String label;
-
-  /// `(startMonth, endMonth)` — both first-of-month DateTimes, inclusive.
-  (DateTime, DateTime) range(DateTime anchor) => switch (this) {
-        StatsPeriod.thisMonth => (anchor, anchor),
-        StatsPeriod.lastMonth => (
-            DateTime(anchor.year, anchor.month - 1),
-            DateTime(anchor.year, anchor.month - 1),
-          ),
-        StatsPeriod.threeMonths => (DateTime(anchor.year, anchor.month - 2), anchor),
-        StatsPeriod.sixMonths => (DateTime(anchor.year, anchor.month - 5), anchor),
-        StatsPeriod.thisYear => (DateTime(anchor.year, 1), anchor),
-      };
-}
-
-/// The currently selected statistics period.
-final statsPeriodProvider =
-    NotifierProvider<StatsPeriodNotifier, StatsPeriod>(StatsPeriodNotifier.new);
-
-class StatsPeriodNotifier extends Notifier<StatsPeriod> {
-  @override
-  StatsPeriod build() => StatsPeriod.thisMonth;
-  void set(StatsPeriod p) => state = p;
-}
-
-/// All statistics derived from the canonical transactions + balances, over the
-/// selected [statsPeriodProvider] window.
-final statisticsProvider = Provider<Statistics>((ref) {
-  final repo = ref.watch(ledgerRepositoryProvider);
-  final period = ref.watch(statsPeriodProvider);
-  final (start, end) = period.range(currentMonth);
-  return Statistics.from(repo, month: end, startMonth: start, periodLabel: period.label);
-});
-
 /// Hidden-balance mode. Persisted to the user's Firestore settings doc (wired in
 /// `data/firestore/firebase_providers.dart` via [HiddenBalanceNotifier.persist])
 /// so it survives restarts and syncs across devices.
