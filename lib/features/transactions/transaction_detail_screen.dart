@@ -23,6 +23,7 @@ import '../../widgets/money_text.dart';
 import '../../widgets/sheets.dart';
 import '../../widgets/transaction_row.dart';
 import '../friends/add_shared_expense_screen.dart';
+import '../friends/components/share_dispute_sheet.dart';
 import '../friends/friends_ui.dart';
 import 'add_transaction_screen.dart';
 
@@ -94,6 +95,9 @@ class TransactionDetailScreen extends ConsumerWidget {
             ? sharedExpense.shareFor(me.uid)
             : null;
     final myShareDisputed = myShare?.state == ShareState.disputed;
+    final sharedHasDispute = sharedExpense?.shares
+            .any((share) => share.state == ShareState.disputed) ==
+        true;
     // Who the split is with, for the cancel confirmation copy.
     var splitWith = 'your friend';
     Connection? connection;
@@ -157,7 +161,7 @@ class TransactionDetailScreen extends ConsumerWidget {
               child: Column(
                 children: [
                   if (shared)
-                    SplitBadge(size: 44, disputed: myShareDisputed)
+                    SplitBadge(size: 44, disputed: sharedHasDispute)
                   else
                     Container(
                       width: 44,
@@ -423,17 +427,13 @@ class TransactionDetailScreen extends ConsumerWidget {
                                   ? AppColors.green
                                   : AppColors.amberText,
                               onTap: () async {
+                                String? disputeNote;
                                 if (!myShareDisputed) {
-                                  final ok = await showLedgerConfirm(
+                                  disputeNote = await showShareDisputeSheet(
                                     context,
-                                    title: 'Dispute your share?',
-                                    body:
-                                        'Your share is removed from the balance with $splitWith '
-                                        'and from your spending until it is resolved.',
-                                    confirmLabel: 'Dispute',
-                                    keepLabel: 'Keep it',
+                                    friendName: splitWith,
                                   );
-                                  if (!ok) return;
+                                  if (disputeNote == null) return;
                                 }
                                 final writer = ref.read(sharedWriterProvider);
                                 if (writer == null) return;
@@ -441,6 +441,9 @@ class TransactionDetailScreen extends ConsumerWidget {
                                   await writer.setShareDispute(
                                     sharedExpense!,
                                     disputed: !myShareDisputed,
+                                    note: disputeNote?.isEmpty == true
+                                        ? null
+                                        : disputeNote,
                                   );
                                   await refreshSharedLedger(ref);
                                 } catch (_) {
@@ -747,7 +750,13 @@ class _SplitCard extends StatelessWidget {
   final bool hidden;
 
   int get _myShareMinor => expense.shareFor(myUid)?.amountMinor ?? 0;
-  bool get _disputed => expense.shareFor(myUid)?.state == ShareState.disputed;
+  bool get _myDisputed =>
+      expense.shareFor(myUid)?.state == ShareState.disputed;
+  List<ParticipantShare> get _otherDisputes => expense.shares
+      .where((share) =>
+          share.uid != myUid && share.state == ShareState.disputed)
+      .toList();
+  bool get _hasDispute => _myDisputed || _otherDisputes.isNotEmpty;
 
   String _name(String uid) => uid == myUid
       ? 'You'
@@ -790,7 +799,7 @@ class _SplitCard extends StatelessWidget {
               Expanded(
                 flex: s.amountMinor <= 0 ? 1 : s.amountMinor,
                 child: Opacity(
-                  opacity: s.uid == myUid && _disputed ? .55 : 1,
+                  opacity: s.uid == myUid && _myDisputed ? .55 : 1,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: s.uid == myUid
@@ -811,7 +820,7 @@ class _SplitCard extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           decoration: BoxDecoration(
-            color: _disputed ? AppColors.terracottaTintBg : AppColors.fill,
+            color: _hasDispute ? AppColors.terracottaTintBg : AppColors.fill,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -819,7 +828,7 @@ class _SplitCard extends StatelessWidget {
                 style: AppType.sans(12,
                     height: 1.35,
                     weight: FontWeight.w600,
-                    color: _disputed
+                    color: _hasDispute
                         ? AppColors.terracottaText
                         : AppColors.textPrimary)),
             const SizedBox(height: 3),
@@ -841,7 +850,11 @@ class _SplitCard extends StatelessWidget {
 
   /// What this split means for the user, stated from the shares alone.
   String _outcome(int othersTotal) {
-    if (_disputed) return 'You disputed your share';
+    if (_myDisputed) return 'You disputed your share';
+    if (_otherDisputes.isNotEmpty) {
+      final share = _otherDisputes.first;
+      return '${_name(share.uid)} disputed their ${_money(share.amountMinor)} share';
+    }
     if (iPaid) {
       if (othersTotal == 0) return 'The whole bill is your share';
       return '${_money(othersTotal)} of this bill is other people\'s shares';
@@ -850,9 +863,16 @@ class _SplitCard extends StatelessWidget {
   }
 
   String _outcomeSub() {
-    if (_disputed) {
+    if (_myDisputed) {
       return 'It counts in nothing — not your spending, not the balance with '
           '$payerName — until the dispute is withdrawn.';
+    }
+    if (_otherDisputes.isNotEmpty) {
+      final share = _otherDisputes.first;
+      final note = share.disputeNote?.trim();
+      final reason = note == null || note.isEmpty ? '' : ' Reason: $note.';
+      return 'Their share is excluded from the balance until they withdraw '
+          'the dispute.$reason';
     }
     if (iPaid) {
       return 'Your account moved by the full bill, but only your own share '

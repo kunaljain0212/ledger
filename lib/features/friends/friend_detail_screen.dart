@@ -18,6 +18,7 @@ import '../../widgets/async.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import 'add_shared_expense_screen.dart';
+import 'friend_activity_order.dart';
 import 'friends_ui.dart';
 
 /// Friend detail (PRD screen 5): net-first hierarchy — one big balance per
@@ -136,7 +137,7 @@ class _State extends ConsumerState<FriendDetailScreen> {
           ),
         ]),
         const SizedBox(height: 18),
-        _balanceHeader(balances, friendName),
+        _balanceHeader(context, balances, friendName, expenses, me),
         const SizedBox(height: 16),
         _actions(context, conn, me, friendUid, primary),
         if (pendingForMe.isNotEmpty) ...[
@@ -151,7 +152,12 @@ class _State extends ConsumerState<FriendDetailScreen> {
     );
   }
 
-  Widget _balanceHeader(List<FriendBalance> balances, String friendName) {
+  Widget _balanceHeader(
+      BuildContext context,
+      List<FriendBalance> balances,
+      String friendName,
+      List<SharedExpense> expenses,
+      SharedUser me) {
     if (balances.isEmpty || balances.every((b) => b.isSettled && b.disputedMinor == 0 && b.pendingMinor == 0)) {
       return SurfaceCard(
         padding: const EdgeInsets.all(18),
@@ -171,9 +177,15 @@ class _State extends ConsumerState<FriendDetailScreen> {
             if (balances[i].disputedMinor != 0)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: _subLine('Needs review',
+                child: _reviewLine(
                     Money(balances[i].disputedMinor, currency: balances[i].currency),
-                    AppColors.amberText, 'excluded until resolved'),
+                    onTap: () {
+                      final expense = expenses.where((expense) =>
+                          expense.currency == balances[i].currency &&
+                          expense.shares.any((share) =>
+                              share.state == ShareState.disputed)).firstOrNull;
+                      if (expense != null) _openExpense(context, expense, me);
+                    }),
               ),
             if (balances[i].pendingMinor != 0)
               Padding(
@@ -191,9 +203,41 @@ class _State extends ConsumerState<FriendDetailScreen> {
   Widget _subLine(String label, Money m, Color color, String note) => Row(children: [
         StatusChip(label, bg: AppColors.fill, fg: color),
         const SizedBox(width: 8),
-        Text('${MoneyFormatter.magnitude(m)} · $note',
-            style: AppType.sans(11.5, color: AppColors.textSecondary)),
+        Expanded(
+          child: Text('${MoneyFormatter.magnitude(m)} · $note',
+              style: AppType.sans(11.5, color: AppColors.textSecondary)),
+        ),
       ]);
+
+  Widget _reviewLine(Money amount, {required VoidCallback onTap}) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.button),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.amberTintBg,
+            borderRadius: BorderRadius.circular(Radii.button),
+          ),
+          child: Row(children: [
+            const Icon(Icons.error_outline, size: 18, color: AppColors.amberText),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Needs review',
+                    style: AppType.sans(12,
+                        weight: FontWeight.w600, color: AppColors.amberText)),
+                const SizedBox(height: 2),
+                Text('${MoneyFormatter.magnitude(amount)} excluded until resolved',
+                    style: AppType.sans(10.5, color: AppColors.textSecondary)),
+              ]),
+            ),
+            Text('Review ›',
+                style: AppType.sans(11.5,
+                    weight: FontWeight.w600, color: AppColors.amberText)),
+          ]),
+        ),
+      );
 
   Widget _actions(BuildContext context, Connection conn, SharedUser me,
       String friendUid, FriendBalance primary) {
@@ -235,14 +279,7 @@ class _State extends ConsumerState<FriendDetailScreen> {
 
   Widget _activity(BuildContext context, List<SharedExpense> expenses,
       List<Settlement> settlements, SharedUser me, String friendName) {
-    final items = <(DateTime, Widget)>[];
-    for (final e in expenses) {
-      items.add((e.date, _expenseRow(context, e, me, friendName)));
-    }
-    for (final s in settlements) {
-      items.add((s.createdAt ?? DateTime.now(), _settlementRow(s, me, friendName)));
-    }
-    items.sort((a, b) => b.$1.compareTo(a.$1));
+    final items = orderFriendActivity(expenses, settlements);
     if (items.isEmpty) {
       return SurfaceCard(
         padding: const EdgeInsets.all(16),
@@ -260,7 +297,9 @@ class _State extends ConsumerState<FriendDetailScreen> {
                 border: i != items.length - 1
                     ? const Border(bottom: BorderSide(color: AppColors.hairline))
                     : null),
-            child: items[i].$2,
+            child: items[i].expense != null
+                ? _expenseRow(context, items[i].expense!, me, friendName)
+                : _settlementRow(items[i].settlement!, me, friendName),
           ),
       ]),
     );
@@ -277,25 +316,10 @@ class _State extends ConsumerState<FriendDetailScreen> {
         : '$friendName paid ${MoneyFormatter.magnitude(Money(e.totalMinor, currency: e.currency))}';
     final myShareMoney = Money(myShare?.amountMinor ?? 0, currency: e.currency);
 
-    // Tapping opens the expense's own ledger entry — the same detail screen the
-    // Activity tab opens, which carries the amount, account, balance effect,
-    // private category and every action (edit / cancel / dispute). The old
-    // action sheet remains only as a fallback for the moment between a friend
-    // creating an expense and this device reconciling its share row.
-    final ledgerId = iCreated
-        ? 't_se_${e.id}'
-        : 't_se_share_${e.id}_${me.uid}';
-    final hasLedgerRow = ref
-        .watch(ledgerRepositoryProvider)
-        .transactions
-        .any((t) => t.id == ledgerId);
-
     return InkWell(
-      onTap: cancelled
-          ? null
-          : () => hasLedgerRow
-              ? context.push('/txn/$ledgerId')
-              : _openExpenseSheet(context, e, me),
+      // Opens the same detail screen as Activity. The sheet is a fallback for
+      // the brief window before this device reconciles its personal row.
+      onTap: cancelled ? null : () => _openExpense(context, e, me),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(children: [
@@ -326,6 +350,22 @@ class _State extends ConsumerState<FriendDetailScreen> {
         ]),
       ),
     );
+  }
+
+  void _openExpense(
+      BuildContext context, SharedExpense expense, SharedUser me) {
+    final ledgerId = expense.creatorId == me.uid
+        ? 't_se_${expense.id}'
+        : 't_se_share_${expense.id}_${me.uid}';
+    final hasLedgerRow = ref
+        .read(ledgerRepositoryProvider)
+        .transactions
+        .any((transaction) => transaction.id == ledgerId);
+    if (hasLedgerRow) {
+      context.push('/txn/$ledgerId');
+    } else {
+      _openExpenseSheet(context, expense, me);
+    }
   }
 
   Widget _settlementRow(Settlement s, SharedUser me, String friendName) {

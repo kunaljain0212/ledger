@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -9,6 +11,7 @@ import '../../domain/models/card_statement.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/recurrence.dart';
 import '../../features/auth/auth_service.dart';
+import '../appearance_preference_store.dart';
 import '../app_settings.dart';
 import '../notification_service.dart';
 import '../providers.dart';
@@ -30,6 +33,9 @@ final firebaseReadyProvider = Provider<bool>((_) => FirebaseBootstrap.isInitiali
 
 final firebaseAuthProvider = Provider<FirebaseAuth>((_) => FirebaseAuth.instance);
 final firestoreProvider = Provider<FirebaseFirestore>((_) => FirebaseFirestore.instance);
+final appearancePreferenceStoreProvider = Provider<AppearancePreferenceStore>(
+  (_) => PlatformAppearancePreferenceStore(),
+);
 
 final authServiceProvider = Provider<AuthService>((ref) {
   return AuthService(ref.watch(firebaseAuthProvider));
@@ -121,6 +127,7 @@ final ledgerSyncProvider = Provider<void>((ref) {
   if (refs == null) return;
 
   final db = ref.watch(firestoreProvider);
+  final appearanceStore = ref.watch(appearancePreferenceStoreProvider);
   FirestoreSeeder(db, refs).seedIfNeeded().catchError((Object e) {
     if (kDebugMode) debugPrint('[Ledger] seed error: $e');
   });
@@ -131,8 +138,15 @@ final ledgerSyncProvider = Provider<void>((ref) {
   hidden.persist = (value) =>
       refs.userDoc.set({'settings': {'hiddenBalances': value}}, SetOptions(merge: true));
   final settings = ref.read(appSettingsProvider.notifier);
-  settings.persist = (s) =>
-      refs.userDoc.set({'settings': s.toMap()}, SetOptions(merge: true));
+  settings.persist = (s) async {
+    // Cache first so a force-quit immediately after changing appearance still
+    // restores it before Firestore emits the settings document.
+    await appearanceStore.write(refs.uid, s.appearance);
+    await refs.userDoc.set(
+      {'settings': s.toMap()},
+      SetOptions(merge: true),
+    );
+  };
   final notifications = ref.read(notificationsEnabledProvider.notifier);
   notifications.persist = (value) => refs.userDoc
       .set({'settings': {'notificationsEnabled': value}}, SetOptions(merge: true));
@@ -144,8 +158,13 @@ final ledgerSyncProvider = Provider<void>((ref) {
     if (n != null && n != ref.read(notificationsEnabledProvider)) {
       notifications.setLocal(n);
     }
-    final loaded = AppSettings.fromSettings(map);
-    if (loaded != ref.read(appSettingsProvider)) settings.setLocal(loaded);
+    // An absent settings map means the document has not provided a preference;
+    // do not overwrite a valid first-frame cache with the System default.
+    if (map != null && map.isNotEmpty) {
+      final loaded = AppSettings.fromSettings(map);
+      if (loaded != ref.read(appSettingsProvider)) settings.setLocal(loaded);
+      unawaited(appearanceStore.write(refs.uid, loaded.appearance));
+    }
   });
 
   final source = ref.watch(ledgerSourceProvider);

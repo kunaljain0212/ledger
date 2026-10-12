@@ -31,6 +31,8 @@ shared.Connection _connection() => const shared.Connection(
 SharedExpense _expense({
   String creator = 'ketan',
   ShareState myState = ShareState.confirmed,
+  ShareState otherState = ShareState.confirmed,
+  String? otherDisputeNote,
 }) =>
     SharedExpense(
       id: 'x',
@@ -43,7 +45,12 @@ SharedExpense _expense({
       date: DateTime(2026, 7, 25),
       splitMethod: SplitMethod.equal,
       shares: [
-        const ParticipantShare(uid: 'ketan', amountMinor: 240400),
+        ParticipantShare(
+          uid: 'ketan',
+          amountMinor: 240400,
+          state: otherState,
+          disputeNote: otherDisputeNote,
+        ),
         ParticipantShare(uid: 'me', amountMinor: 120200, state: myState),
       ],
       payerAccountLabel: creator == 'me' ? 'HDFC · Savings' : null,
@@ -162,6 +169,23 @@ void main() {
     expect(amount.style?.decoration, TextDecoration.lineThrough);
     expect(find.textContaining('Unchanged while your share is disputed'),
         findsOneWidget);
+  });
+
+  testWidgets('the payer sees when the other participant disputes their share',
+      (tester) async {
+    await _pump(
+      tester,
+      txn: _payerTxn(),
+      expense: _expense(
+        creator: 'me',
+        otherState: ShareState.disputed,
+        otherDisputeNote: 'I only had water',
+      ),
+    );
+
+    expect(find.text('Ketan Rao disputed their ₹2,404 share'), findsOneWidget);
+    expect(find.textContaining('excluded from the balance'), findsOneWidget);
+    expect(find.textContaining('Reason: I only had water'), findsOneWidget);
   });
 
   testWidgets('a shared row still offers only the actions that exist',

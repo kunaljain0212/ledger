@@ -13,6 +13,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/providers.dart';
 import '../../domain/enums.dart';
 import '../../domain/shared/balance_math.dart';
+import '../../domain/shared/shared_models.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/recurring_rule.dart';
@@ -833,7 +834,7 @@ class _FriendsCard extends ConsumerWidget {
     }
     if (ledger.connections.isEmpty) return const SizedBox.shrink();
 
-    var owed = 0, owe = 0, review = 0;
+    var owed = 0, owe = 0;
     for (final c in ledger.connections) {
       final bals = friendBalances(
         myUid: me.uid,
@@ -845,9 +846,11 @@ class _FriendsCard extends ConsumerWidget {
         if (b.currency != 'INR') continue;
         if (b.netMinor > 0) owed += b.netMinor;
         if (b.netMinor < 0) owe += -b.netMinor;
-        if (b.disputedMinor != 0) review++;
       }
     }
+    final review = ledger.expenses.where((expense) =>
+        expense.isActive &&
+        expense.shares.any((share) => share.state == ShareState.disputed)).length;
 
     return Padding(
       padding: const EdgeInsets.only(top: Insets.section, left: Insets.xl, right: Insets.xl),
@@ -861,19 +864,32 @@ class _FriendsCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(Radii.card),
           child: SurfaceCard(
             padding: const EdgeInsets.all(16),
-            child: Row(children: [
-              _col('Owed to you', Money(owed), AppColors.green),
-              Container(width: 1, height: 34, color: AppColors.hairline),
-              _col('You owe', Money(owe), AppColors.amber),
-              if (review > 0) ...[
+            child: Column(children: [
+              Row(children: [
+                _col('Owed to you', Money(owed), AppColors.green),
                 Container(width: 1, height: 34, color: AppColors.hairline),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12),
-                    child: Text('$review need review',
-                        style: AppType.sans(12, color: AppColors.amberText)),
-                  ),
+                _col('You owe', Money(owe), AppColors.amber),
+              ]),
+              if (review > 0) ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Divider(height: 1, color: AppColors.hairline),
                 ),
+                Row(children: [
+                  const Icon(Icons.error_outline,
+                      size: 16, color: AppColors.amberText),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                        '$review shared ${review == 1 ? 'expense needs' : 'expenses need'} review',
+                        style: AppType.sans(11.5,
+                            weight: FontWeight.w500,
+                            color: AppColors.amberText)),
+                  ),
+                  Text('Open ›',
+                      style: AppType.sans(11.5,
+                          weight: FontWeight.w600, color: AppColors.green)),
+                ]),
               ],
             ]),
           ),
