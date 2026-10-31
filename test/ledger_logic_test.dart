@@ -240,6 +240,28 @@ void main() {
       expect(repo.accountBalanceAsOf('bank', DateTime(2026, 8, 31)).minorUnits, 5000000);
       expect(repo.accountBalanceAsOf('bank', DateTime(2026, 8, 20)).minorUnits, 5000000);
     });
+
+    test('net-worth sparkline ignores income booked after today', () {
+      // Live balance 5,000,000 already includes a 400,000 salary dated tomorrow.
+      final r = InMemoryLedgerRepository(LedgerData(
+        accounts: [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+        subAccounts: [
+          SubAccount(id: 'sav', accountId: 'bank', name: 'Savings', currentBalanceMinor: 5000000),
+        ],
+        tags: const [],
+        transactions: [
+          dated(TransactionKind.expense, DateTime(2026, 10, 5),
+              src: _ref('bank', 'sav'), amount: 100000),
+          dated(TransactionKind.income, DateTime(2026, 11, 1),
+              dst: _ref('bank', 'sav'), amount: 400000),
+        ],
+      ));
+      final s = Statistics.from(r,
+          range: monthRange(2026, 10), now: DateTime.utc(2026, 10, 31, 6));
+      expect(s.summary.netWorth.minorUnits, 5000000); // headline: live balance
+      expect(s.netWorthSeries.last, 4600000); // as of 31 Oct
+      expect(s.netWorthSeries[4], 4700000); // end of Sep, before the expense
+    });
   });
 
   group('currentMonth derivation', () {

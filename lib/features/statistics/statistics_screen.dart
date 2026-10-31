@@ -372,16 +372,7 @@ class _NetWorthHeroState extends State<_NetWorthHero> {
   Widget build(BuildContext context) {
     final stats = widget.stats;
     final hidden = widget.hidden;
-    // Build a net-worth series from the trailing months' cash flow, anchored to
-    // the current net worth (an honest approximation until balance-update
-    // history is recorded per ADR-0002).
-    final nw = stats.summary.netWorth.minorUnits;
-    final series = <int>[];
-    var running = nw;
-    for (final m in stats.months.reversed) {
-      series.insert(0, running);
-      running -= (m.incomeMinor - m.spendingMinor);
-    }
+    final series = stats.netWorthSeries;
     final maxV = series.isEmpty ? 1 : series.reduce((a, b) => a > b ? a : b);
     final minV = series.isEmpty ? 0 : series.reduce((a, b) => a < b ? a : b);
 

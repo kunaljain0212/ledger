@@ -308,6 +308,7 @@ class Statistics {
     required this.summary,
     required this.tagSpends,
     required this.months,
+    required this.netWorthSeries,
     required this.buckets,
     required this.largest,
     required this.incomeMinor,
@@ -331,6 +332,12 @@ class Statistics {
   /// backwards from today's position and would be nonsense over a filtered
   /// subset of the ledger.
   final List<MonthFlow> months;
+
+  /// Net worth at the close of each of [months] — end of month, or today for
+  /// the month still running — reconstructed from account balances. Rows dated
+  /// after that point (a salary booked ahead for tomorrow) are reversed out, so
+  /// a future entry lifts today's headline but never the history.
+  final List<int> netWorthSeries;
 
   /// The filtered flow series for the income-vs-spending chart, bucketed by day,
   /// week or month depending on how long the window is.
@@ -515,6 +522,23 @@ class Statistics {
     // Average daily spend over elapsed calendar days in the window (up to
     // today), not just days with a recorded transaction.
     final today = recurrenceToday(now);
+
+    // Liabilities are stored negative, so net worth is just the sum of every
+    // counted account's balance.
+    final netWorthSeries = <int>[
+      for (var i = 5; i >= 0; i--)
+        () {
+          final monthEnd = DateTime(anchor.year, anchor.month - i + 1, 0);
+          final asOf = monthEnd.isAfter(today) ? today : monthEnd;
+          var total = 0;
+          for (final a in repo.accounts) {
+            if (a.includeInNetWorth) {
+              total += repo.accountBalanceAsOf(a.id, asOf).minorUnits;
+            }
+          }
+          return total;
+        }(),
+    ];
     final winStart = dayStart(range.start);
     final winEnd = dayStart(range.end);
     final effEnd = winEnd.isAfter(today) ? today : winEnd;
@@ -567,6 +591,7 @@ class Statistics {
           startMonth: DateTime(range.start.year, range.start.month)),
       tagSpends: tagSpends,
       months: months,
+      netWorthSeries: netWorthSeries,
       buckets: flowBuckets(range, byDay),
       largest: largest,
       incomeMinor: incomeMinor,
