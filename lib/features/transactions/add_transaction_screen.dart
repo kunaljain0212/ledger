@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/money/amount_expression.dart';
 import '../../core/money/money.dart';
 import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
@@ -17,6 +17,7 @@ import '../../domain/models/account.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/tag.dart';
 import '../../domain/shared/split_math.dart';
+import '../../widgets/amount_input.dart';
 import '../../widgets/sheets.dart';
 import '../friends/add_shared_expense_screen.dart';
 
@@ -61,8 +62,10 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   TransactionKind _type = TransactionKind.expense;
 
   /// Raw amount entry in major units, optionally with one '.' and up to two
-  /// decimal digits (paise), e.g. '', '120', '99.5', '99.99'. Backed by the
-  /// system decimal keyboard; [_AmountInputFormatter] enforces the shape.
+  /// decimal digits (paise), e.g. '', '120', '99.5', '99.99' — or a sum of
+  /// such operands ('250+150'), see [AmountExpression]. Backed by the system
+  /// decimal keyboard plus [AmountOperatorBar]; [AmountInputFormatter]
+  /// enforces the shape.
   final TextEditingController _amountCtrl = TextEditingController();
   final FocusNode _amountFocus = FocusNode();
   final TextEditingController _titleCtrl = TextEditingController();
@@ -126,6 +129,11 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       setState(() {});
       _revalidateIfShowing();
     });
+    // Leaving the field settles a sum into its result ('250+150' → '400').
+    _amountFocus.addListener(() {
+      if (_amountFocus.hasFocus || !AmountExpression.hasOperator(_amountCtrl.text)) return;
+      if (_amountMinor > 0) _amountCtrl.text = _amountStringFromMinor(_amountMinor);
+    });
   }
 
   @override
@@ -157,16 +165,9 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       _type == TransactionKind.refund ||
       _type == TransactionKind.adjustment;
 
-  /// The entered amount in minor units (paise), without truncation.
-  int get _amountMinor {
-    final text = _amountCtrl.text;
-    final dot = text.indexOf('.');
-    final intPart = dot < 0 ? text : text.substring(0, dot);
-    final fracPart = (dot < 0 ? '' : text.substring(dot + 1)).padRight(2, '0');
-    final rupees = int.tryParse(intPart.isEmpty ? '0' : intPart) ?? 0;
-    final paise = int.tryParse(fracPart) ?? 0;
-    return rupees * 100 + paise;
-  }
+  /// The entered amount (or the result of an entered sum) in minor units
+  /// (paise), without truncation; 0 while empty or malformed.
+  int get _amountMinor => AmountExpression.evaluate(_amountCtrl.text) ?? 0;
 
   // Per-field validation messages, set when Save is pressed and cleared as
   // soon as the field is fixed. Save stays tappable even when the form is
@@ -307,7 +308,8 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     return writer.create(Tag(id: '', name: name.trim()));
   }
 
-  /// Carries the in-progress expense (amount + title) into the shared-expense
+  /// Carries the in-progress expense (amount, title, tag, account, date) into
+  /// the shared-expense
   /// split builder. A split is a cross-user shared expense, so it's created
   /// through that screen (which owns the split math + shared writes) rather
   /// than duplicating any of it here.
@@ -340,12 +342,17 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       connId = picked;
     }
     final title = _titleCtrl.text.trim();
+    final repo = ref.read(ledgerRepositoryProvider);
     context.pushReplacement(
       '/friends/$connId/add-expense',
       extra: SharedExpensePrefill(
         title: title.isEmpty ? null : title,
         amountMinor: _amountMinor > 0 ? _amountMinor : null,
         method: SplitMethod.equal,
+        tagId: _tagId,
+        suggestedTagName: _pendingSuggestion,
+        payFrom: _ref(repo, _sourceSubId),
+        date: _date,
         // In edit mode, hand over the original so it's deleted once the split
         // saves (convert-to-split); null for a fresh entry.
         replaces: _editing,
@@ -608,9 +615,10 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                     focusNode: _amountFocus,
                     autofocus: !_seeded,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [_AmountInputFormatter(maxIntDigits: _maxIntDigits)],
+                    inputFormatters: [AmountInputFormatter(maxIntDigits: _maxIntDigits)],
                     textInputAction: TextInputAction.done,
-                    style: AppType.serif(52, color: amtColor),
+                    // Shrink for long sums so they stay on screen.
+                    style: AppType.serif(_amountCtrl.text.length > 9 ? 36 : 52, color: amtColor),
                     cursorColor: amtColor,
                     decoration: InputDecoration(
                       isDense: true,
@@ -622,11 +630,13 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                   ),
                 ),
               ]),
+              AmountOperatorBar(controller: _amountCtrl, focusNode: _amountFocus),
               const SizedBox(height: 4),
               Text(
                   _amountError ??
                       (_amountMinor > 0
-                          ? MoneyFormatter.magnitude(money)
+                          ? '${AmountExpression.hasOperator(_amountCtrl.text) ? '= ' : ''}'
+                              '${MoneyFormatter.magnitude(money)}'
                           : 'Enter an amount to continue'),
                   style: AppType.sans(11.5,
                       weight: _amountError != null ? FontWeight.w600 : FontWeight.w400,
@@ -911,20 +921,5 @@ class _Segment extends StatelessWidget {
                 color: selected ? AppColors.textPrimary : AppColors.textSecondary)),
       ),
     );
-  }
-}
-
-/// Restricts the system-keyboard amount entry to digits with at most one
-/// decimal separator, two decimal digits, and a capped integer part.
-class _AmountInputFormatter extends TextInputFormatter {
-  _AmountInputFormatter({required this.maxIntDigits});
-  final int maxIntDigits;
-
-  @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final text = newValue.text.replaceAll(',', '.');
-    if (text.isEmpty) return newValue.copyWith(text: '');
-    final ok = RegExp('^\\d{0,$maxIntDigits}(\\.\\d{0,2})?\$').hasMatch(text);
-    return ok ? newValue.copyWith(text: text) : oldValue;
   }
 }

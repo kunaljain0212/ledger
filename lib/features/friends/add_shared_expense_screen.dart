@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/money/amount_expression.dart';
 import '../../core/money/money.dart';
 import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
@@ -17,6 +18,7 @@ import '../../domain/models/ledger_transaction.dart';
 import '../../domain/models/tag.dart';
 import '../../domain/shared/shared_models.dart';
 import '../../domain/shared/split_math.dart';
+import '../../widgets/amount_input.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheets.dart';
 import 'friends_ui.dart';
@@ -44,6 +46,7 @@ class SharedExpensePrefill {
     this.friendWeight,
     this.replaces,
     this.editing,
+    this.date,
   }) : assert(replaces == null || editing == null);
   final String? title;
   final int? amountMinor;
@@ -65,6 +68,9 @@ class SharedExpensePrefill {
 
   final LedgerTransaction? replaces;
   final SharedExpense? editing;
+
+  /// Expense date carried over from the Add screen (defaults to today).
+  final DateTime? date;
 }
 
 /// Pure edit-state hydration kept separate from the widget lifecycle so split
@@ -114,6 +120,7 @@ class AddSharedExpenseScreen extends ConsumerStatefulWidget {
 class _State extends ConsumerState<AddSharedExpenseScreen> {
   final _title = TextEditingController();
   final _amount = TextEditingController();
+  final _amountFocus = FocusNode();
   final _exactMe = TextEditingController();
   final _exactFriend = TextEditingController();
   SplitMethod _method = SplitMethod.equal;
@@ -134,6 +141,11 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
   void initState() {
     super.initState();
     _amount.addListener(() => setState(() {}));
+    // Leaving the field settles a sum into its result ('250+150' → '400').
+    _amountFocus.addListener(() {
+      if (_amountFocus.hasFocus || !AmountExpression.hasOperator(_amount.text)) return;
+      if (_totalMinor > 0) _amount.text = _majorText(_totalMinor);
+    });
     final p = widget.prefill;
     if (p != null) {
       if (p.title != null && p.title!.isNotEmpty) _title.text = p.title!;
@@ -147,6 +159,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       if (p.payFrom != null) _account = p.payFrom;
       _tagId = p.tagId ?? p.replaces?.tagId;
       _suggestedTag = p.suggestedTagName;
+      if (p.date != null) _date = p.date!;
       // Exact/ratio splits: prefill the per-person amounts / weights so a
       // spoken "I paid 600, Ketan 400" or "split 2:1" lands ready to save.
       if (p.payerShareMinor != null) _exactMe.text = _majorText(p.payerShareMinor!);
@@ -172,13 +185,12 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
     for (final c in [_title, _amount, _exactMe, _exactFriend]) {
       c.dispose();
     }
+    _amountFocus.dispose();
     super.dispose();
   }
 
-  int get _totalMinor {
-    final v = double.tryParse(_amount.text.trim());
-    return v == null ? 0 : Money.fromMajor(v).minorUnits;
-  }
+  /// The entered total (or the result of an entered sum) in minor units.
+  int get _totalMinor => AmountExpression.evaluate(_amount.text) ?? 0;
 
   int _exact(TextEditingController c) {
     final v = double.tryParse(c.text.trim());
@@ -384,10 +396,11 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       const SizedBox(height: 6),
       TextField(
         controller: _amount,
+        focusNode: _amountFocus,
         autofocus: true,
         textAlign: TextAlign.center,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+        inputFormatters: [AmountInputFormatter()],
         style: AppType.serif(44),
         decoration: InputDecoration(
           border: InputBorder.none,
@@ -396,6 +409,13 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
           isCollapsed: true,
         ),
       ),
+      if (AmountExpression.hasOperator(_amount.text) && _totalMinor > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text('= ${MoneyFormatter.magnitude(Money(_totalMinor))}',
+              style: AppType.sans(12, color: AppColors.textTertiary)),
+        ),
+      AmountOperatorBar(controller: _amount, focusNode: _amountFocus),
     ],
   );
 
