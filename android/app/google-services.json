@@ -7,42 +7,6 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:982264761107:android:2394be629ffee9c31428e6",
-        "android_client_info": {
-          "package_name": "com.kunal.ledger"
-        }
-      },
-      "oauth_client": [
-        {
-          "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyCHVovsI1Aro8_WPFloMGIj5WocyYx0DPo"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
-              "client_type": 3
-            },
-            {
-              "client_id": "982264761107-2m6r117tu5h0791jvvijpg5c2qjgs535.apps.googleusercontent.com",
-              "client_type": 2,
-              "ios_info": {
-                "bundle_id": "com.kunal.ledger"
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "client_info": {
         "mobilesdk_app_id": "1:982264761107:android:eed1b373be40def11428e6",
         "android_client_info": {
           "package_name": "com.kunal.ledger"
@@ -73,13 +37,6 @@
             {
               "client_id": "982264761107-9ngnpq9g85f3tipjbhd1d6rodrltd0np.apps.googleusercontent.com",
               "client_type": 3
-            },
-            {
-              "client_id": "982264761107-2m6r117tu5h0791jvvijpg5c2qjgs535.apps.googleusercontent.com",
-              "client_type": 2,
-              "ios_info": {
-                "bundle_id": "com.kunal.ledger"
-              }
             }
           ]
         }

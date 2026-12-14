@@ -7,7 +7,13 @@ ios/Flutter/ephemeral/
 android/.gradle/
 functions/node_modules/
 functions/lib/
+functions/.env*
+!functions/.env.example
 
 # macOS
 .DS_Store
 **/.DS_Store
+
+# Generated / vendored
+.flutter-plugins-dependencies
+test_rules/node_modules/
