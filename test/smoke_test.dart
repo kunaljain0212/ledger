@@ -1,3 +1,4 @@
+import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,9 @@ import 'package:ledger/features/transactions/add_transaction_screen.dart';
 import 'package:ledger/features/transactions/transaction_detail_screen.dart';
 import 'package:ledger/features/transactions/transactions_screen.dart';
 import 'package:ledger/data/ledger_data.dart';
+import 'package:ledger/data/firestore/firebase_providers.dart';
+import 'package:ledger/data/firestore/firestore_refs.dart';
+import 'package:ledger/data/firestore/transaction_writer.dart';
 import 'package:ledger/data/ledger_repository.dart';
 import 'package:ledger/data/providers.dart';
 import 'package:ledger/data/sample/sample_data.dart';
@@ -79,6 +83,65 @@ void main() {
 
     await tester.pumpWidget(_host(const AddTransactionScreen()));
     expect(find.text('New transaction'), findsOneWidget);
+  });
+
+  testWidgets('Edit saves an income credit as a refund on the same card',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final db = FakeFirebaseFirestore();
+    final refs = FirestoreRefs(db, 'refund-test');
+    final writer = TransactionWriter(db, refs);
+    final card = SampleData.accounts.firstWhere((a) => a.id == 'iciciCard');
+    final sub = SampleData.subAccounts.firstWhere((s) => s.accountId == card.id);
+    final tag = SampleData.tags.first;
+    final destination = AccountRef(accountId: card.id, subAccountId: sub.id);
+    final date = DateTime(2026, 10, 27);
+    final income = LedgerTransaction(
+      id: 'refund-credit',
+      kind: TransactionKind.income,
+      title: 'Returned item',
+      amountMinor: 40725,
+      date: date,
+      destination: destination,
+      tagId: tag.id,
+    );
+    final balanceRef = refs.subAccounts(card.id).doc(sub.id);
+    await refs.accounts.doc(card.id).set(card.toMap());
+    await balanceRef.set({'currentBalanceMinor': -100000});
+    await refs.transactions.doc(income.id).set(income.toMap());
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ledgerRepositoryProvider.overrideWithValue(
+          InMemoryLedgerRepository(LedgerData.sample()),
+        ),
+        transactionWriterProvider.overrideWithValue(writer),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: AddTransactionScreen(args: AddTransactionArgs(edit: income)),
+      ),
+    ));
+    await tester.tap(find.text('Refund'));
+    await tester.pump();
+    expect(find.text('AMOUNT REFUNDED'), findsOneWidget);
+    expect(find.text('To'), findsOneWidget);
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final saved = (await refs.transactions.doc(income.id).get()).data()!;
+    final refund = LedgerTransaction.fromMap(income.id, saved);
+    expect(refund.kind, TransactionKind.refund);
+    expect(refund.amountMinor, income.amountMinor);
+    expect(refund.date, date);
+    expect(refund.destination, destination);
+    expect(refund.tagId, tag.id);
+    expect((await balanceRef.get()).get('currentBalanceMinor'), -100000);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Detail & secondary screens render', (tester) async {

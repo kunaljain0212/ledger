@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/activity_results.dart';
+import '../../data/analytics.dart';
+import '../onboarding/onboarding_gate.dart';
 import '../accounts/accounts_screen.dart';
 import '../home/home_screen.dart';
 import '../statistics/statistics_screen.dart';
@@ -14,14 +16,20 @@ import '../transactions/transactions_screen.dart';
 
 /// The main tabbed frame. Four tabs (Home, Accounts, Insights, Activity) with a
 /// raised central "Add" action that pushes the amount-first entry flow.
-class AppShell extends StatefulWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
   @override
-  State<AppShell> createState() => _AppShellState();
+  ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends ConsumerState<AppShell> {
+  @override
+  void initState() {
+    super.initState();
+    ref.read(analyticsProvider).log('dashboard_viewed', {'variant': kOnboardingVariant});
+  }
+
   // `--dart-define=TAB=<0..3>` selects the initial tab for debug screenshots.
   int _index = const int.fromEnvironment('TAB', defaultValue: 0);
   int _accountsRevision = 0;

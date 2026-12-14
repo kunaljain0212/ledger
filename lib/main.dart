@@ -23,20 +23,22 @@ Future<void> main() async {
       // Everything is Firestore-backed: clear the fixture default so the UI
       // shows loading/empty states until the user's real data streams in.
       container.read(ledgerDataProvider.notifier).set(LedgerData.empty());
-      // Ensure an owning identity (anonymous), then activate Firestore sync.
-      final user = await container.read(authServiceProvider).ensureSignedIn();
-      // Resolve the account's last appearance before the first frame. Firestore
-      // remains authoritative and reconciles the cache once sync starts.
-      final appearance = await container
-          .read(appearancePreferenceStoreProvider)
-          .read(user.uid);
+      // No identity is created here: a new install goes through onboarding
+      // (welcome → sign in), and a returning install restores its persisted
+      // session. Resolve that user's last appearance before the first frame;
+      // Firestore remains authoritative once sync starts.
+      final user = container.read(authServiceProvider).currentUser;
+      final appearance = user == null
+          ? null
+          : await container.read(appearancePreferenceStoreProvider).read(user.uid);
       if (appearance != null) {
         final settings = container.read(appSettingsProvider);
         container
             .read(appSettingsProvider.notifier)
             .setLocal(settings.copyWith(appearance: appearance));
       }
-      // Keep the sync pipeline alive for the app's lifetime.
+      // Keep the sync pipeline alive for the app's lifetime. It binds to
+      // whichever uid is signed in and re-binds on every identity change.
       container.listen(ledgerSyncProvider, (_, _) {}, fireImmediately: true);
     } catch (e) {
       if (kDebugMode) debugPrint('[Ledger] cloud activation skipped: $e');

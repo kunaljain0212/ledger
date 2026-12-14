@@ -8,6 +8,7 @@ import '../../core/theme/app_typography.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/providers.dart';
+import '../../data/statement_transactions.dart';
 import '../../domain/enums.dart';
 import '../../widgets/async.dart';
 import '../../widgets/common.dart';
@@ -68,13 +69,15 @@ class StatementDetailScreen extends ConsumerWidget {
 
     // Included transactions: prefer stored ids, else fall back to the card's
     // transactions within the billing period.
-    final included = statement.transactionIds.isNotEmpty
+    final localIncluded = statement.transactionIds.isNotEmpty
         ? repo.transactions.where((t) => statement.transactionIds.contains(t.id)).toList()
         : repo
             .transactionsForAccount(statement.cardAccountId)
             .where((t) =>
                 !t.date.isBefore(statement.periodStart) && !t.date.isAfter(statement.periodEnd))
             .toList();
+    final included = ref.watch(statementTransactionsProvider(statement.id))
+            .valueOrNull ?? localIncluded;
 
     final status = statement.status();
     final chip = _statusChip(status);

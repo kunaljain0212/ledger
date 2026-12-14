@@ -9,14 +9,16 @@
 /// A statement freezes one billing cycle. For a card with `statementDay` D, a
 /// statement is cut on day D of each month; the cycle it freezes runs from the
 /// previous statement day up to the day **before** D (periodEnd = statementDate
-/// − 1 day). The credit limit never resets and a frozen statement is never
-/// rewritten.
+/// − 1 day). The credit limit never resets. Unsettled statements accept late
+/// entries; statements with a full payment or an explicit mark-paid stay closed.
 library;
 
 import 'enums.dart';
 import 'models/card_statement.dart';
 import 'models/ledger_transaction.dart';
 import 'recurrence.dart';
+
+bool isCashbackTag(String? name) => name?.trim().toLowerCase() == 'cashback';
 
 /// A statement the client owes but has not yet frozen. Turned into a persisted
 /// [CardStatement] by the writer.
@@ -67,11 +69,12 @@ class PlannedStatement {
 
 /// How much a transaction adds to a card's frozen statement balance.
 ///
-/// A purchase (expense sourced from the card) is a positive charge; a refund to
-/// the card reduces it. Bill payments (transfers into the card) are **not**
+/// A purchase (expense sourced from the card) is a positive charge; refunds
+/// and income tagged Cashback and credited to the card reduce it. Bill payments are
 /// charges — they are tracked via the statement's `paidMinor`, never counted
 /// here (which also keeps them out of the frozen amount). Everything else is 0.
-int statementChargeDelta(LedgerTransaction t, String cardAccountId) {
+int statementChargeDelta(LedgerTransaction t, String cardAccountId,
+    {Set<String> cashbackTagIds = const {}}) {
   final srcOnCard = t.source?.accountId == cardAccountId;
   final dstOnCard = t.destination?.accountId == cardAccountId;
   switch (t.kind) {
@@ -79,8 +82,9 @@ int statementChargeDelta(LedgerTransaction t, String cardAccountId) {
       return srcOnCard ? t.amountMinor : 0;
     case TransactionKind.refund:
       return dstOnCard ? -t.amountMinor : 0;
-    case TransactionKind.transfer:
     case TransactionKind.income:
+      return dstOnCard && cashbackTagIds.contains(t.tagId) ? -t.amountMinor : 0;
+    case TransactionKind.transfer:
     case TransactionKind.adjustment:
     case TransactionKind.settlement:
       return 0;
@@ -128,6 +132,7 @@ List<PlannedStatement> plannedStatements({
   required DateTime today,
   int openingChargeMinor = 0,
   String currency = 'INR',
+  Set<String> cashbackTagIds = const {},
 }) {
   if (statementDay <= 0) return const [];
   final end = dateOnly(today);
@@ -183,7 +188,8 @@ List<PlannedStatement> plannedStatements({
         if (t.statementId != null) continue; // already frozen into a statement
         final d = dateOnly(t.date);
         if (d.isBefore(periodStart) || d.isAfter(periodEnd)) continue;
-        final delta = statementChargeDelta(t, cardAccountId);
+        final delta = statementChargeDelta(t, cardAccountId,
+            cashbackTagIds: cashbackTagIds);
         if (delta == 0) continue;
         amount += delta;
         included.add(t.id);

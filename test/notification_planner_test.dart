@@ -16,7 +16,7 @@ void main() {
     List<RecurringRule> rules = const [],
   }) =>
       InMemoryLedgerRepository(LedgerData(
-        accounts: const [
+        accounts: [
           Account(
             id: 'card1',
             name: 'HDFC Regalia',

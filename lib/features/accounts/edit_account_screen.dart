@@ -295,7 +295,7 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
                   Text('CARD DETAILS', style: AppType.overline),
                   const SizedBox(height: 9),
                   _card([
-                    _fieldRow('Credit limit (₹)', child: TextField(
+                    _fieldRow('Credit limit (${MoneyFormatter.ledgerSymbol})', child: TextField(
                       controller: _limit,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -506,7 +506,7 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen> {
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             cursorColor: AppColors.green,
-            decoration: _dec('Opening balance (₹)'),
+            decoration: _dec('Opening balance (${MoneyFormatter.ledgerSymbol})'),
           ),
         ]),
         actions: [

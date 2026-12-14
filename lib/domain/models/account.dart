@@ -49,12 +49,12 @@ class CreditCardInfo {
 /// **derived** from its sub-accounts; it is never edited directly.
 @immutable
 class Account {
-  const Account({
+  Account({
     required this.id,
     required this.name,
     required this.type,
     this.institution,
-    this.currency = 'INR',
+    String? currency,
     this.icon,
     this.colorTone = const [0xFFEDECE6, 0xFF4C4F47],
     this.notes,
@@ -64,7 +64,7 @@ class Account {
     this.archived = false,
     this.card,
     this.schemaVersion = 1,
-  });
+  }) : currency = currency ?? Money.ledgerCurrency;
 
   final String id;
   final String name;
@@ -131,19 +131,19 @@ class Account {
 /// Stocks, …). Balances live here; the parent account total is their sum.
 @immutable
 class SubAccount {
-  const SubAccount({
+  SubAccount({
     required this.id,
     required this.accountId,
     required this.name,
     this.classification,
-    this.currency = 'INR',
+    String? currency,
     this.openingBalanceMinor = 0,
     this.currentBalanceMinor = 0,
     this.sortOrder = 0,
     this.archived = false,
     this.metaLine,
     this.schemaVersion = 1,
-  });
+  }) : currency = currency ?? Money.ledgerCurrency;
 
   final String id;
   final String accountId;

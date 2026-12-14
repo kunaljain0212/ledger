@@ -404,7 +404,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
         style: AppType.serif(44),
         decoration: InputDecoration(
           border: InputBorder.none,
-          hintText: '₹0',
+          hintText: '${MoneyFormatter.ledgerSymbol}0',
           hintStyle: AppType.serif(44, color: AppColors.textQuaternary),
           isCollapsed: true,
         ),
@@ -640,7 +640,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
                 style: AppType.sans(14, weight: FontWeight.w600, numeric: true),
                 decoration: InputDecoration(
                   isDense: true,
-                  prefixText: '₹',
+                  prefixText: MoneyFormatter.ledgerSymbol,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(9),
                     borderSide: const BorderSide(color: AppColors.hairline),
@@ -720,7 +720,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
       msg = 'Choose the account you paid from';
       color = AppColors.amber;
     } else if (zeroNonPayerShares(result, meUid).isNotEmpty) {
-      msg = 'Everyone in the split needs a share above ₹0';
+      msg = 'Everyone in the split needs a share above ${MoneyFormatter.ledgerSymbol}0';
       color = AppColors.amber;
     } else if (_method == SplitMethod.exact && remaining != 0) {
       final r = Money(remaining.abs());
@@ -882,7 +882,7 @@ class _State extends ConsumerState<AddSharedExpenseScreen> {
             .createSharedExpense(
               connection: conn,
               title: title,
-              currency: 'INR',
+              currency: Money.ledgerCurrency,
               totalMinor: _totalMinor,
               date: _date,
               method: _method,

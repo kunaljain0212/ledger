@@ -37,11 +37,11 @@ LedgerTransaction _spend(String id, int rupees, DateTime date,
 /// Two cards, two tags, spend spread across the month — enough for a window
 /// filter to have something to exclude.
 LedgerRepository _repo() => InMemoryLedgerRepository(LedgerData(
-      accounts: const [
+      accounts: [
         Account(id: 'axis', name: 'Axis Credit Card', type: AccountType.creditCard),
         Account(id: 'hdfc', name: 'HDFC Bank', type: AccountType.bank),
       ],
-      subAccounts: const [
+      subAccounts: [
         SubAccount(id: 'axis_main', accountId: 'axis', name: 'Card'),
         SubAccount(id: 'hdfc_main', accountId: 'hdfc', name: 'Savings'),
       ],

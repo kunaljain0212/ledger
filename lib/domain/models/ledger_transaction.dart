@@ -55,13 +55,13 @@ class AccountRef {
 /// - amount effects are applied atomically and exactly once.
 @immutable
 class LedgerTransaction {
-  const LedgerTransaction({
+  LedgerTransaction({
     required this.id,
     required this.kind,
     required this.title,
     required this.amountMinor,
     required this.date,
-    this.currency = 'INR',
+    String? currency,
     this.description,
     this.timeZone,
     this.source,
@@ -76,7 +76,7 @@ class LedgerTransaction {
     this.updatedAt,
     this.deleted = false,
     this.schemaVersion = 1,
-  });
+  }) : currency = currency ?? Money.ledgerCurrency;
 
   final String id;
   final TransactionKind kind;

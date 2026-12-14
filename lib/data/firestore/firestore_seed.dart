@@ -10,14 +10,19 @@ import 'firestore_refs.dart';
 /// - (in dev) the design sample accounts/sub-accounts/transactions.
 ///
 /// Idempotent: guarded by a `seeded` flag on the user doc so re-launches never
-/// duplicate data. In production the sample ledger is omitted — the user builds
-/// their own via onboarding (Phase 2). Kept behind [includeSampleLedger].
+/// duplicate data. The sample ledger is omitted unless built with
+/// `--dart-define=SEED_SAMPLE=true` — a real user starts empty.
+///
+/// `schemaVersion` 2 marks a user created after the onboarding flow shipped:
+/// such a user still owes the setup step until `onboardingComplete` is set.
+/// Older seeded users (version 1) are treated as already onboarded.
 class FirestoreSeeder {
   FirestoreSeeder(this._db, this.refs);
   final FirebaseFirestore _db;
   final FirestoreRefs refs;
 
-  Future<void> seedIfNeeded({bool includeSampleLedger = kDebugMode}) async {
+  Future<void> seedIfNeeded(
+      {bool includeSampleLedger = const bool.fromEnvironment('SEED_SAMPLE')}) async {
     final userSnap = await refs.userDoc.get();
     if (userSnap.exists && (userSnap.data()?['seeded'] == true)) {
       // Already seeded — backfill any collections added in later versions so
@@ -64,7 +69,7 @@ class FirestoreSeeder {
 
     batch.set(refs.userDoc, {
       'seeded': true,
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 

@@ -9,10 +9,10 @@ import 'package:ledger/features/transactions/voice_capture_screen.dart';
 
 LedgerRepository _repo() => InMemoryLedgerRepository(
       LedgerData.empty().copyWith(
-        accounts: const [
+        accounts: [
           Account(id: 'a_hdfc', name: 'HDFC', type: AccountType.bank),
         ],
-        subAccounts: const [
+        subAccounts: [
           SubAccount(id: 's_sav', accountId: 'a_hdfc', name: 'Savings'),
           SubAccount(id: 's_curr', accountId: 'a_hdfc', name: 'Current'),
         ],

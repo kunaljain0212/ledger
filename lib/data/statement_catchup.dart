@@ -10,7 +10,8 @@ abstract interface class StatementCatchupGateway {
   /// Whether a statement doc with [id] already exists (idempotency guard).
   Future<bool> statementExists(String id);
 
-  /// Freezes [planned] into an immutable statement and tags its transactions.
+  /// Creates [planned] once and tags its transactions; unsettled cycles can
+  /// subsequently accept late entries through statement reconciliation.
   Future<void> createStatement(PlannedStatement planned);
 }
 
@@ -49,6 +50,7 @@ class StatementCatchupService {
     required List<LedgerTransaction> allTransactions,
     required DateTime today,
     List<SubAccount> subAccounts = const [],
+    Set<String> cashbackTagIds = const {},
   }) async {
     var created = 0;
     var cardCount = 0;
@@ -82,6 +84,7 @@ class StatementCatchupService {
         today: today,
         openingChargeMinor: openingCharge,
         currency: card.currency,
+        cashbackTagIds: cashbackTagIds,
       );
 
       for (final p in planned) {

@@ -1,5 +1,15 @@
 {
   "projects": {
     "default": "ledger-app-5541fc"
-  }
+  },
+  "targets": {
+    "ledger-app-5541fc": {
+      "hosting": {
+        "ledger-mcp": [
+          "ledger-app-5541fc-mcp"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

@@ -49,3 +49,26 @@ await FirebaseAuth.instance.useAuthEmulator('localhost', 9099);
 ## Privacy / observability
 Never log transaction titles, amounts, account names, balances, PINs, or tokens.
 Use opaque ids and coarse event names only.
+
+## Android Google sign-in
+
+Android uses `google_sign_in` (Credential Manager) to obtain a Google ID token,
+then `firebase_auth` to sign in or link it to the existing anonymous user.
+The Google Services Gradle plugin reads the web OAuth client (type 3) from
+`android/app/google-services.json`; no client ID is hardcoded in Dart.
+
+The Android application ID is `com.kunal.ledger`. Register the SHA-1 of the
+signing certificate for that package in Firebase Authentication's Google
+provider configuration. Release builds currently use the local Android debug
+key for development distribution. Changing that key or using production signing
+requires registering its fingerprint and refreshing `google-services.json`.
+
+Build dev-signed release APKs for each ABI with:
+
+```bash
+flutter build apk --release --split-per-abi
+```
+
+Artifacts are under `build/app/outputs/flutter-apk/`. The main manifest declares
+Internet access so release builds can authenticate and sync. Google sign-in
+errors display stable diagnostic codes without exposing tokens or SDK payloads.

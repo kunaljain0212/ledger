@@ -17,3 +17,5 @@ functions/.env*
 # Generated / vendored
 .flutter-plugins-dependencies
 test_rules/node_modules/
+.firebase/
+*-debug.log

@@ -7,6 +7,14 @@
     "source": "functions",
     "predeploy": ["\"$RESOURCE_DIR\"/node_modules/.bin/tsc --project \"$RESOURCE_DIR\""]
   },
+  "hosting": {
+    "target": "ledger-mcp",
+    "public": "functions/public",
+    "rewrites": [{
+      "source": "**",
+      "function": { "functionId": "ledgerMcp", "region": "asia-south1" }
+    }]
+  },
   "emulators": {
     "auth": { "port": 9099 },
     "firestore": { "port": 8080 },

@@ -19,6 +19,7 @@ import '../../widgets/transaction_row.dart';
 import '../../widgets/txn_filter_sheet.dart';
 import '../transactions/transactions_screen.dart';
 import 'chart_tooltip.dart';
+import 'components/net_worth_chart.dart';
 
 /// Statistics — explains where money went and whether net worth is growing,
 /// derived entirely from the canonical transactions + balances (no hardcoded
@@ -339,43 +340,13 @@ class _EmptyNote extends StatelessWidget {
       );
 }
 
-/// Formats the change between two consecutive chart values as a compact
-/// "+12% vs Jun" string (percent when the base allows it, absolute delta
-/// otherwise; absolute deltas are suppressed while balances are hidden).
-String? _deltaVs(int cur, int prev, String vsLabel, {required bool hidden}) {
-  final diff = cur - prev;
-  if (diff == 0) return 'No change vs $vsLabel';
-  final sign = diff > 0 ? '+' : '−';
-  if (prev != 0) {
-    final pct = diff.abs() / prev.abs() * 100;
-    final s = pct >= 10 ? pct.round().toString() : pct.toStringAsFixed(1);
-    return '$sign$s% vs $vsLabel';
-  }
-  if (hidden) return null; // Don't leak an absolute amount through the delta.
-  return '$sign${MoneyFormatter.magnitude(Money(diff))} vs $vsLabel';
-}
-
-class _NetWorthHero extends StatefulWidget {
+class _NetWorthHero extends StatelessWidget {
   const _NetWorthHero({required this.stats, required this.hidden});
   final Statistics stats;
   final bool hidden;
 
   @override
-  State<_NetWorthHero> createState() => _NetWorthHeroState();
-}
-
-class _NetWorthHeroState extends State<_NetWorthHero> {
-  /// Selected month index on the sparkline; null → no guide/tooltip shown.
-  int? _sel;
-
-  @override
   Widget build(BuildContext context) {
-    final stats = widget.stats;
-    final hidden = widget.hidden;
-    final series = stats.netWorthSeries;
-    final maxV = series.isEmpty ? 1 : series.reduce((a, b) => a > b ? a : b);
-    final minV = series.isEmpty ? 0 : series.reduce((a, b) => a < b ? a : b);
-
     return Container(
       padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(color: AppColors.inkCard, borderRadius: BorderRadius.circular(18)),
@@ -395,166 +366,10 @@ class _NetWorthHeroState extends State<_NetWorthHero> {
                 : 'Assets ${MoneyFormatter.magnitude(stats.summary.assets)} · card debt ${MoneyFormatter.magnitude(stats.summary.liabilities)}',
             style: AppType.sans(11.5, color: AppColors.textOnInk.withValues(alpha: .5))),
         const SizedBox(height: 16),
-        LayoutBuilder(builder: (context, box) {
-          const chartH = 96.0;
-          final w = box.maxWidth;
-          final n = series.length;
-          final sel = (_sel != null && _sel! < n) ? _sel : null;
-          final range = (maxV - minV) == 0 ? 1 : (maxV - minV);
-          int idxAt(double dx) =>
-              n < 2 ? 0 : (dx / w * (n - 1)).round().clamp(0, n - 1);
-          Offset pointFor(int i) => Offset(
-              n < 2 ? w / 2 : w * i / (n - 1),
-              chartH * (1 - (series[i] - minV) / range) * 0.9 + chartH * 0.05);
-          return Semantics(
-            label:
-                'Net worth chart. Tap or drag to inspect a month.',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (d) {
-                if (n == 0) return;
-                final i = idxAt(d.localPosition.dx);
-                setState(() => _sel = _sel == i ? null : i);
-              },
-              onHorizontalDragStart: (d) {
-                if (n == 0) return;
-                setState(() => _sel = idxAt(d.localPosition.dx));
-              },
-              onHorizontalDragUpdate: (d) {
-                if (n == 0) return;
-                setState(() => _sel = idxAt(d.localPosition.dx));
-              },
-              child: SizedBox(
-                key: const Key('statsNetWorthChart'),
-                height: chartH,
-                width: double.infinity,
-                child: Stack(children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                        painter:
-                            _SparklinePainter(series, maxV, minV, selected: sel)),
-                  ),
-                  if (sel != null)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomSingleChildLayout(
-                          delegate: ChartTooltipLayout(pointFor(sel)),
-                          child: _netWorthTooltip(series, sel),
-                        ),
-                      ),
-                    ),
-                ]),
-              ),
-            ),
-          );
-        }),
-        const SizedBox(height: 4),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (final m in stats.months)
-              Text(m.label, style: AppType.sans(10, color: AppColors.textOnInk.withValues(alpha: .4))),
-          ],
-        ),
+        NetWorthChart(stats: stats, hidden: hidden),
       ]),
     );
   }
-
-  /// The bubble shown over the sparkline: month, net worth, change vs prev.
-  Widget _netWorthTooltip(List<int> series, int i) {
-    final label = i < widget.stats.months.length ? widget.stats.months[i].label : '';
-    final value = widget.hidden
-        ? MoneyFormatter.hiddenMask
-        : MoneyFormatter.signed(Money(series[i]));
-    final delta = i > 0
-        ? _deltaVs(series[i], series[i - 1], widget.stats.months[i - 1].label,
-            hidden: widget.hidden)
-        : null;
-    return ChartTooltipBubble(
-      key: const Key('netWorthTooltip'),
-      // Light surface bubble on the dark ink hero.
-      onInk: true,
-      semanticsLabel:
-          'Net worth in $label: $value${delta != null ? '. $delta' : ''}',
-      children: [
-        Text(label.toUpperCase(),
-            style: AppType.sans(9.5,
-                weight: FontWeight.w600,
-                color: AppColors.textTertiary,
-                letterSpacing: .8)),
-        const SizedBox(height: 2),
-        Text(value, style: AppType.serif(19, color: AppColors.textPrimary)),
-        if (delta != null) ...[
-          const SizedBox(height: 2),
-          Text(delta,
-              style: AppType.sans(10.5,
-                  color: AppColors.textSecondary, numeric: true)),
-        ],
-      ],
-    );
-  }
-}
-
-class _SparklinePainter extends CustomPainter {
-  _SparklinePainter(this.series, this.maxV, this.minV, {this.selected});
-  final List<int> series;
-  final int maxV;
-  final int minV;
-  final int? selected;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (series.length < 2) return;
-    final range = (maxV - minV) == 0 ? 1 : (maxV - minV);
-    final path = Path();
-    final fill = Path();
-    for (var i = 0; i < series.length; i++) {
-      final x = size.width * i / (series.length - 1);
-      final y = size.height * (1 - (series[i] - minV) / range) * 0.9 + size.height * 0.05;
-      if (i == 0) {
-        path.moveTo(x, y);
-        fill.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-        fill.lineTo(x, y);
-      }
-    }
-    fill
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(fill, Paint()..color = AppColors.greenSoft.withValues(alpha: .13));
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = AppColors.greenSoft
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeJoin = StrokeJoin.round,
-    );
-
-    // Selection guide: vertical hairline through the month + a marker dot.
-    final sel = selected;
-    if (sel != null && sel >= 0 && sel < series.length) {
-      final x = size.width * sel / (series.length - 1);
-      final y = size.height * (1 - (series[sel] - minV) / range) * 0.9 +
-          size.height * 0.05;
-      canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
-        Paint()
-          ..color = AppColors.textOnInk.withValues(alpha: .35)
-          ..strokeWidth = 1,
-      );
-      canvas.drawCircle(Offset(x, y), 5.5,
-          Paint()..color = AppColors.textOnInk.withValues(alpha: .9));
-      canvas.drawCircle(Offset(x, y), 3.5, Paint()..color = AppColors.green);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SparklinePainter old) =>
-      old.series != series || old.selected != selected;
 }
 
 class _IncomeVsSpending extends StatefulWidget {
@@ -682,7 +497,7 @@ class _IncomeVsSpendingState extends State<_IncomeVsSpending> {
         ? MoneyFormatter.hiddenMask
         : MoneyFormatter.withFlowSign(Money(m.incomeMinor - m.spendingMinor));
     final delta = i > 0
-        ? _deltaVs(m.spendingMinor, months[i - 1].spendingMinor,
+        ? chartDeltaVs(m.spendingMinor, months[i - 1].spendingMinor,
             months[i - 1].label, hidden: hidden)
         : null;
     Widget row(Color dot, String label, String value) => Row(

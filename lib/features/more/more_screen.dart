@@ -104,6 +104,11 @@ class MoreScreen extends ConsumerWidget {
     }
 
     final notifier = ref.read(appSettingsProvider.notifier);
+    // One ledger, one currency: without FX, switching after money is recorded
+    // would silently relabel every amount.
+    final currencyLocked = repo.accounts.isNotEmpty ||
+        repo.archivedAccounts.isNotEmpty ||
+        repo.transactions.isNotEmpty;
 
     Future<void> toggleNotifications() async {
       final service = ref.read(notificationServiceProvider);
@@ -167,7 +172,25 @@ class MoreScreen extends ConsumerWidget {
         'Preferences',
         [
           // INR-only by design: informational, not a picker.
-          const _Row('Currency', value: '₹ INR', sub: 'Indian grouping · 1,24,500'),
+          _Row('Currency',
+              value: currencyLabel(settings.currency),
+              sub: currencyLocked
+                  ? 'Set for this ledger · no conversion'
+                  : settings.currency == 'INR'
+                      ? 'Indian grouping · 1,24,500'
+                      : 'Grouping · 124,500',
+              onTap: currencyLocked
+                  ? () => _snack(context,
+                      'Your ledger already has amounts in ${settings.currency}. '
+                      'Ledger doesn\'t convert between currencies, so the '
+                      'currency can only change before you add accounts or '
+                      'transactions.')
+                  : () => pick(
+                      'Currency',
+                      [for (final c in kCurrencyOptions) '${currencyLabel(c.$1)} · ${c.$2}'],
+                      '${currencyLabel(settings.currency)} · ${kCurrencyOptions.firstWhere((c) => c.$1 == settings.currency).$2}',
+                      (v) => notifier.update(settings.copyWith(
+                          currency: normalizeCurrency(v.split(' · ').first))))),
           _Row('Date format',
               value: formatLedgerDate(DateTime.now(), settings.dateFormat),
               onTap: () => pick('Date format', kDateFormatOptions,
@@ -343,6 +366,16 @@ class MoreScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+void _snack(BuildContext context, String message) {
+  ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..showSnackBar(SnackBar(
+      content: Text(message, style: AppType.sans(13, color: AppColors.textOnInk)),
+      backgroundColor: AppColors.inkCard,
+      behavior: SnackBarBehavior.floating,
+    ));
 }
 
 /// A bottom-sheet single-choice picker that calls [onPick] with the selection.

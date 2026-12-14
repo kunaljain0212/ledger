@@ -173,3 +173,14 @@ Flutter tests** pass, each flow smoke-tested on the iOS simulator.
 - Onboarding (#15) built and persists; sample ledger is dev-seeded (`kDebugMode`) — real users build their own.
 - Single light theme; dark theme deferred (token layer already supports it). The Appearance setting persists but does not yet re-theme the app.
 - Settings that persist but don't yet change behaviour: Currency (display is INR-only), Date format, Start of week, Financial month starts, Lock-after (the value is stored; wiring these into formatting / analytics boundaries / lock timing is a follow-up).
+
+## Onboarding flow (2026-10-20)
+Welcome → sign in (Google / email+password, create or log in, password reset) →
+currency (one tap, region-guessed, `ONBOARDING_VARIANT=A` skips it) → dashboard.
+Opening balance is optional ("Add a starting balance first"). The first expense
+or income can be saved before any account exists (no balance moves; net worth
+shows "Not set up yet" instead of ₹0). Ledger currency is real now: stored as an
+ISO code in `users/{uid}.settings.currency`, drives `Money` defaults, locked once
+the ledger has accounts or transactions (no FX). Firebase Analytics funnel events
+in `lib/data/analytics.dart`. Sample data now seeds only with
+`--dart-define=SEED_SAMPLE=true`.

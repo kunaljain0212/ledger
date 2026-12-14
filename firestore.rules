@@ -90,13 +90,24 @@ service cloud.firestore {
 
       // ── Transactions ─────────────────────────────────────────────────────
       match /transactions/{txnId} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid)
-          && request.resource.data.kind in
+        function validTransaction() {
+          return request.resource.data.kind in
              ['expense','income','transfer','refund','adjustment','settlement']
           && validMinor(request.resource.data.amountMinor)
           && request.resource.data.amountMinor >= 0
           && request.resource.data.title is string;
+        }
+
+        allow read: if isOwner(uid);
+        allow delete: if isOwner(uid) && !('cardStatementPayment' in resource.data);
+        allow create: if isOwner(uid) && validTransaction()
+          && !('cardStatementPayment' in request.resource.data);
+        // Payment rows and their allocations must stay in sync. Private
+        // categorization has no effect on balances or statements.
+        allow update: if isOwner(uid) && validTransaction()
+          && (('cardStatementPayment' in resource.data)
+            ? request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tagId', 'updatedAt'])
+            : !('cardStatementPayment' in request.resource.data));
       }
 
       // ── Tags ─────────────────────────────────────────────────────────────

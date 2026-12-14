@@ -12,7 +12,16 @@ import 'package:flutter/foundation.dart';
 /// with an explicit glyph so colour is never the only cue.
 @immutable
 class Money implements Comparable<Money> {
-  const Money(this.minorUnits, {this.currency = 'INR'});
+  /// [currency] defaults to the ledger currency ([ledgerCurrency]).
+  Money(this.minorUnits, {String? currency})
+      : currency = currency ?? ledgerCurrency;
+
+  /// The signed-in user's ledger currency (ISO-4217), chosen at onboarding and
+  /// stored in `users/{uid}.settings.currency`. A ledger holds one currency:
+  /// the setting can only change while the ledger has no money records (see
+  /// `AppSettings`), so every record and aggregate shares it. Kept in sync by
+  /// `AppSettingsNotifier`; INR until the user's settings load.
+  static String ledgerCurrency = 'INR';
 
   /// Amount in minor units (paise for INR). May be negative.
   final int minorUnits;
@@ -21,11 +30,14 @@ class Money implements Comparable<Money> {
   /// summed — see [MoneyBucket].
   final String currency;
 
-  static const Money zeroINR = Money(0);
+  /// Zero in the ledger currency.
+  static Money get zero => Money(0);
 
   /// Builds from a major-unit value (rupees) — for fixtures and parsing only.
-  factory Money.fromMajor(num major, {String currency = 'INR'}) =>
-      Money((major * _minorPerMajor(currency)).round(), currency: currency);
+  factory Money.fromMajor(num major, {String? currency}) {
+    final c = currency ?? ledgerCurrency;
+    return Money((major * _minorPerMajor(c)).round(), currency: c);
+  }
 
   /// Fractional digits for the currency (2 for INR/USD).
   int get decimals => _decimals(currency);
@@ -114,7 +126,7 @@ class MoneyBucket {
 
   /// The single total when everything is one currency, else null.
   Money? get single =>
-      _byCurrency.length == 1 ? totals.first : (_byCurrency.isEmpty ? Money.zeroINR : null);
+      _byCurrency.length == 1 ? totals.first : (_byCurrency.isEmpty ? Money.zero : null);
 
   bool get isMultiCurrency => _byCurrency.length > 1;
 }

@@ -97,7 +97,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
     var owedToMe = 0, iOwe = 0; // INR aggregate for the header
     for (final (_, bals) in pairs) {
       for (final b in bals) {
-        if (b.currency != 'INR') continue;
+        if (b.currency != Money.ledgerCurrency) continue;
         if (b.netMinor > 0) owedToMe += b.netMinor;
         if (b.netMinor < 0) iOwe += -b.netMinor;
       }
@@ -174,7 +174,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
     final friendUid = c.otherUid(me.uid);
     final name = c.displayName(friendUid);
     final primary = bals.isEmpty
-        ? const FriendBalance(currency: 'INR', netMinor: 0)
+        ? FriendBalance(currency: Money.ledgerCurrency, netMinor: 0)
         : bals.first;
     final disputed = bals.any((b) => b.disputedMinor != 0);
     return InkWell(

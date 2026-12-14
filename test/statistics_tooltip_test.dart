@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:ledger/core/theme/app_theme.dart';
 import 'package:ledger/data/ledger_data.dart';
 import 'package:ledger/data/ledger_repository.dart';
 import 'package:ledger/data/providers.dart';
 import 'package:ledger/domain/enums.dart';
+import 'package:ledger/domain/models/account.dart';
 import 'package:ledger/domain/models/ledger_transaction.dart';
 import 'package:ledger/domain/models/recurring_rule.dart';
 import 'package:ledger/domain/models/tag.dart';
@@ -36,7 +38,7 @@ Widget _host(Widget child, {TxnFilters? filter}) => ProviderScope(
     );
 
 void main() {
-  final size = const Size(430, 1400);
+  final size = const Size(430, 1800);
 
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -99,34 +101,120 @@ void main() {
     expect(find.byKey(const Key('monthFlowTooltip')), findsOneWidget);
   });
 
-  testWidgets('Tapping the net-worth chart shows a month tooltip; drag scrubs',
-      (tester) async {
+  testWidgets('Tapping a net-worth point toggles its tooltip', (tester) async {
     await pumpStats(tester);
 
-    expect(find.byKey(const Key('netWorthTooltip')), findsNothing);
-
     final chart = find.byKey(const Key('statsNetWorthChart'));
-    expect(chart, findsOneWidget);
-    final rect = tester.getRect(chart);
+    final label = find.descendant(
+      of: chart,
+      matching: find.text(DateFormat.MMM().format(currentMonth)),
+    );
+    final point = Offset(tester.getCenter(label).dx, tester.getCenter(chart).dy);
 
-    // Tap near the right edge → selects the latest month, whose value is the
-    // current net worth of the sample fixture (₹8,09,500, also in the hero).
-    await tester.tapAt(Offset(rect.right - 2, rect.center.dy));
+    await tester.tapAt(point);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('netWorthTooltip')), findsOneWidget);
     expect(find.text('₹8,09,500'), findsNWidgets(2));
 
-    // Scrub to the left edge → tooltip follows to the earliest month and stays
-    // visible after the drag ends.
-    await tester.dragFrom(
-        Offset(rect.right - 2, rect.center.dy), Offset(-(rect.width - 4), 0));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('netWorthTooltip')), findsOneWidget);
-
-    // Tapping the selected point again dismisses.
-    await tester.tapAt(Offset(rect.left + 2, rect.center.dy));
+    await tester.tapAt(point);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('netWorthTooltip')), findsNothing);
+  });
+
+  testWidgets('Net worth pans and scrubs in both directions on one axis row',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final repo = InMemoryLedgerRepository(LedgerData(
+      accounts: [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+      subAccounts: [
+        SubAccount(id: 'cash', accountId: 'bank', name: 'Cash', currentBalanceMinor: 100000),
+      ],
+      tags: const [],
+      transactions: [
+        for (var month = 7; month <= 11; month++)
+          LedgerTransaction(
+            id: 'income-$month',
+            kind: TransactionKind.income,
+            title: 'Income',
+            amountMinor: 10000,
+            date: DateTime(2026, month, 15),
+            destination: const AccountRef(accountId: 'bank', subAccountId: 'cash'),
+          ),
+      ],
+    ));
+    final stats = Statistics.from(repo,
+        range: DateTimeRange(start: DateTime(2026, 12), end: DateTime(2026, 12, 6)),
+        now: DateTime.utc(2026, 12, 6, 6));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        ledgerRepositoryProvider.overrideWithValue(repo),
+        insightsStatsProvider.overrideWithValue(stats),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        home: const Scaffold(body: StatisticsScreen()),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final chart = find.byKey(const Key('statsNetWorthChart'));
+    final scroll = tester.widget<SingleChildScrollView>(
+        find.byKey(const Key('netWorthTimelineScroll'))).controller!;
+    final rect = tester.getRect(chart);
+    Finder axisLabel(String text) =>
+        find.descendant(of: chart, matching: find.text(text));
+    final projectedMonths = ['Mar 27', 'Jun 27', 'Sep 27', 'Dec 27'];
+    final labelY = tester.getCenter(axisLabel('Dec')).dy;
+    for (final label in ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', ...projectedMonths]) {
+      expect(tester.getCenter(axisLabel(label)).dy, labelY);
+    }
+    final december = tester.getCenter(axisLabel('Dec')).dx;
+    final november = tester.getCenter(axisLabel('Nov')).dx;
+    final march = tester.getCenter(axisLabel('Mar 27')).dx;
+    expect(march - december, closeTo(3 * (december - november), 0.01));
+    expect(rect.contains(tester.getCenter(axisLabel('Mar 27'))), isTrue);
+    expect(rect.contains(tester.getCenter(axisLabel('Dec 27'))), isFalse);
+
+    await tester.tapAt(Offset(march, rect.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.text('PROJECTED · MAR 27'), findsOneWidget);
+    expect(find.text('₹1,300'), findsOneWidget);
+
+    // A swipe shifts the time window toward later projections.
+    final initialOffset = scroll.offset;
+    await tester.drag(chart, const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(initialOffset));
+
+    // Holding at an edge continues to pan while the tooltip inspects points.
+    final gesture = await tester.startGesture(rect.center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await gesture.moveTo(Offset(rect.right - 3, rect.center.dy));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(scroll.offset, closeTo(scroll.position.maxScrollExtent, .01));
+    expect(find.text('PROJECTED · DEC 27'), findsOneWidget);
+    expect(find.text('₹2,200'), findsOneWidget);
+
+    await gesture.moveTo(Offset(rect.left + 3, rect.center.dy));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(scroll.offset, 0);
+    expect(find.text('JUL'), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await tester.drag(chart, const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    final laterOffset = scroll.offset;
+    await tester.drag(chart, const Offset(140, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, lessThan(laterOffset));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('largest shared expense displays only the payer personal share',

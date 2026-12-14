@@ -14,35 +14,35 @@ abstract final class SampleData {
   static int _r(num rupees) => Money.fromMajor(rupees).minorUnits;
 
   static final List<Account> accounts = [
-    const Account(
+    Account(
       id: 'hdfc',
       name: 'HDFC Bank',
       type: AccountType.bank,
       colorTone: AppTone.bank,
       sortOrder: 0,
     ),
-    const Account(
+    Account(
       id: 'icici',
       name: 'ICICI Bank',
       type: AccountType.bank,
       colorTone: AppTone.bankAlt,
       sortOrder: 1,
     ),
-    const Account(
+    Account(
       id: 'cash',
       name: 'Cash Wallet',
       type: AccountType.cash,
       colorTone: AppTone.cash,
       sortOrder: 2,
     ),
-    const Account(
+    Account(
       id: 'zerodha',
       name: 'Zerodha',
       type: AccountType.investment,
       colorTone: AppTone.invest,
       sortOrder: 3,
     ),
-    const Account(
+    Account(
       id: 'groww',
       name: 'Groww',
       type: AccountType.investment,

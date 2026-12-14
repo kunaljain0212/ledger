@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
@@ -29,6 +30,22 @@ abstract final class FirebaseBootstrap {
         FirebaseFirestore.instance.useFirestoreEmulator(_emulatorHost, 8080);
         await FirebaseAuth.instance.useAuthEmulator(_emulatorHost, 9099);
         if (kDebugMode) debugPrint('[Ledger] using Firebase emulator @ $_emulatorHost');
+      } else {
+        // Attests calls to Cloud Functions (the paid voice parse). Debug builds
+        // use the debug provider: register the printed token in the console.
+        // Never let it take Firebase down with it.
+        try {
+          await FirebaseAppCheck.instance.activate(
+            androidProvider: kDebugMode
+                ? AndroidProvider.debug
+                : AndroidProvider.playIntegrity,
+            appleProvider: kDebugMode
+                ? AppleProvider.debug
+                : AppleProvider.appAttestWithDeviceCheckFallback,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('[Ledger] App Check activate failed: $e');
+        }
       }
       _initialized = true;
     } catch (e) {

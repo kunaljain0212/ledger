@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/enums.dart';
+import '../domain/models/ledger_transaction.dart';
+import '../domain/recurrence.dart';
 import '../domain/txn_filters.dart';
+import 'firestore/firebase_providers.dart';
 import 'firestore/transaction_search.dart';
 import 'ledger_repository.dart';
+import 'net_worth_projection.dart';
 import 'providers.dart';
 
 /// The window and criteria the Insights screen summarises. Defaults to the
@@ -125,6 +130,43 @@ TxnCriteria insightsCriteria(TxnFilters f, DateTimeRange window) => TxnCriteria(
       split: f.sharedOnly,
     );
 
+// The Activity stream can cut off mid-month. Fetch a bounded window only when
+// it doesn't cover the forecast lookback, without expanding Activity's feed.
+final _netWorthHistoryProvider = StreamProvider.autoDispose
+    .family<List<LedgerTransaction>, DateTime>((ref, from) {
+  final refs = ref.watch(firestoreRefsProvider);
+  if (refs == null) return const Stream.empty();
+  return refs.transactions
+      .where('date', isGreaterThanOrEqualTo: isoDay(from))
+      .snapshots(includeMetadataChanges: true)
+      .where((snapshot) => !snapshot.metadata.isFromCache)
+      .map((snapshot) => [
+            for (final doc in snapshot.docs)
+              LedgerTransaction.fromMap(doc.id, doc.data()),
+          ]);
+});
+
+LedgerRepository? _netWorthRepo(Ref ref, LedgerRepository repo, DateTime from) {
+  if (!repo.loaded || !repo.hasMoreTransactions) return null;
+  final rows = repo.transactions;
+  final oldest = rows.reversed
+      .where((row) => row.kind != TransactionKind.adjustment)
+      .firstOrNull;
+  if (oldest != null && oldest.date.isBefore(from)) return null;
+  final history = ref.watch(_netWorthHistoryProvider(from)).valueOrNull;
+  if (history == null) return null;
+
+  // Balance corrections are streamed separately from the transaction docs.
+  final byId = {
+    for (final row in history) row.id: row,
+    for (final row in rows)
+      if (row.kind == TransactionKind.adjustment) row.id: row,
+  };
+  return InMemoryLedgerRepository(ref.read(ledgerDataProvider).copyWith(
+        transactions: byId.values.toList(),
+      ));
+}
+
 /// Everything the Insights screen renders. Server figures when they are in
 /// hand, otherwise derived from the streamed window on this device — the screen
 /// reads one shape either way.
@@ -133,10 +175,16 @@ final insightsStatsProvider = Provider<Statistics>((ref) {
   final filter = ref.watch(insightsFilterProvider);
   final range = filter.range ?? RangePreset.thisMonth.range();
   final label = rangeLabel(range);
+  final today = recurrenceToday();
+  final currentMonth = DateTime(today.year, today.month);
+  final netWorthRepo = !filter.narrowsBeyondDates && !range.end.isBefore(currentMonth)
+      ? _netWorthRepo(ref, repo, DateTime(today.year,
+          today.month - netWorthProjectionHistoryMonths - 1))
+      : null;
   final payload = ref.watch(insightsPayloadProvider).valueOrNull;
   if (payload == null) {
     return Statistics.from(repo,
-        range: range, filter: filter, rangeLabel: label);
+        range: range, filter: filter, rangeLabel: label, netWorthRepo: netWorthRepo);
   }
   return Statistics.fromAggregates(
     repo,
@@ -147,5 +195,6 @@ final insightsStatsProvider = Provider<Statistics>((ref) {
     spendingMinor: payload.spendingMinor,
     rangeLabel: label,
     exact: payload.exact,
+    netWorthRepo: netWorthRepo,
   );
 });

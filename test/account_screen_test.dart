@@ -97,7 +97,7 @@ void main() {
     expect(find.text('Back up with email'), findsNothing);
   });
 
-  testWidgets('sign-out asks for confirmation with the fresh-ledger warning',
+  testWidgets('sign-out asks for confirmation and says the ledger stays',
       (tester) async {
     sizeUp(tester);
     await tester.pumpWidget(_host(_FakeUser(
@@ -112,7 +112,7 @@ void main() {
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     expect(find.text('Sign out?'), findsOneWidget);
-    expect(find.textContaining('will start over with a fresh, empty ledger'),
+    expect(find.textContaining('Your ledger stays with your account'),
         findsOneWidget);
 
     // Cancelling leaves the linked state untouched (no auth call is made).

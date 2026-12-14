@@ -11,8 +11,11 @@ import '../../domain/models/card_statement.dart';
 import '../../domain/models/ledger_transaction.dart';
 import '../../domain/recurrence.dart';
 import '../../features/auth/auth_service.dart';
+import '../activity_results.dart';
 import '../appearance_preference_store.dart';
 import '../app_settings.dart';
+import '../insights.dart';
+import '../ledger_data.dart';
 import '../notification_service.dart';
 import '../providers.dart';
 import '../recurring_catchup.dart';
@@ -26,6 +29,9 @@ import 'rule_tag_writers.dart';
 import 'shared_providers.dart';
 import 'statement_catchup_gateway.dart';
 import 'statement_writer.dart';
+import 'statement_reconciler.dart';
+import '../../domain/statement_reconciliation.dart';
+import '../../domain/statements.dart';
 import 'transaction_writer.dart';
 
 /// Whether Firebase initialised successfully at launch.
@@ -201,11 +207,45 @@ final ledgerSyncProvider = Provider<void>((ref) {
     });
   }
 
-  final catchupSub =
-      ref.listen(ledgerDataProvider, (_, _) => maybeCatchUp());
+  var repairRunning = false;
+  var repairAgain = false;
+  var disposed = false;
+  Future<void> repairLateEntries() async {
+    if (repairRunning) {
+      repairAgain = true;
+      return;
+    }
+    repairRunning = true;
+    try {
+      do {
+        repairAgain = false;
+        await StatementReconciler(db, refs).repairUnsettledStatements();
+      } while (repairAgain && !disposed);
+    } catch (_) {
+      // A later snapshot/resume retries; never turn a saved entry into a UI error.
+    } finally {
+      repairRunning = false;
+    }
+  }
+
+  final catchupSub = ref.listen(ledgerDataProvider, (_, data) {
+    maybeCatchUp();
+    if (!data.loaded) return;
+    final open = data.statements.where((s) => s.acceptsLateTransactions);
+    final cashbackTagIds = {
+      for (final tag in data.tags)
+        if (isCashbackTag(tag.name)) tag.id,
+    };
+    if (data.transactions.any((t) => t.statementId == null &&
+        open.any((s) => belongsToStatement(s, t,
+            cashbackTagIds: cashbackTagIds)))) {
+      unawaited(repairLateEntries());
+    }
+  });
   maybeCatchUp(); // in case data is already loaded when this provider builds
 
   ref.onDispose(() {
+    disposed = true;
     settingsSub.cancel();
     sub?.cancel();
     catchupSub.close();
@@ -291,7 +331,14 @@ Future<StatementCatchupReport> runStatementCatchup(Ref ref, {DateTime? now}) asy
     allTransactions: cycleTransactions,
     today: today,
     subAccounts: data.subAccounts,
+    cashbackTagIds: {
+      for (final tag in data.tags)
+        if (isCashbackTag(tag.name)) tag.id,
+    },
   );
+  // Existing cycles may have omissions older than the streamed transaction window.
+  await StatementReconciler(ref.read(firestoreProvider), refs)
+      .repairUnsettledStatements();
   if (kDebugMode) {
     debugPrint('[Ledger] statement catch-up: $report');
   }
@@ -350,4 +397,20 @@ Future<List<LedgerTransaction>> _statementCycleTransactions(
   return [
     for (final doc in snap.docs) LedgerTransaction.fromMap(doc.id, doc.data()),
   ].where((t) => !t.deleted).toList();
+}
+
+/// Clears everything held in memory for the previous identity — ledger
+/// snapshot, preferences, search results, scheduled reminders — when the uid
+/// changes (sign-out or account switch). The new identity's Firestore streams
+/// then fill it back in. Appearance is kept: it is cosmetic and cached per uid.
+void resetSessionState(WidgetRef ref) {
+  ref.read(ledgerDataProvider.notifier).set(LedgerData.empty());
+  final appearance = ref.read(appSettingsProvider).appearance;
+  ref.read(appSettingsProvider.notifier).setLocal(AppSettings(appearance: appearance));
+  ref.read(hiddenBalanceProvider.notifier).setLocal(false);
+  ref.read(notificationsEnabledProvider.notifier).setLocal(false);
+  ref.read(notificationServiceProvider).cancelAll().catchError((Object _) {});
+  ref.invalidate(activityResultsProvider);
+  ref.invalidate(insightsFilterProvider);
+  ref.invalidate(lastCatchupReportProvider);
 }

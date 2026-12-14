@@ -181,36 +181,42 @@ class _BusyButtonState extends State<BusyButton> {
         : (live
               ? (widget.foreground ?? AppColors.textOnInk)
               : AppColors.textQuaternary);
-    return GestureDetector(
-      onTap: _run,
-      child: Container(
-        width: widget.expand ? double.infinity : null,
-        height: widget.height,
-        alignment: Alignment.center,
-        padding: widget.expand
-            ? null
-            : const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(Radii.button),
-          border: widget.outline
-              ? Border.all(color: AppColors.hairlineStrong)
-              : null,
-        ),
-        child: _busy
-            ? SizedBox(
-                width: widget.fontSize + 3,
-                height: widget.fontSize + 3,
-                child: CircularProgressIndicator(strokeWidth: 2, color: fg),
-              )
-            : Text(
-                widget.label,
-                style: AppType.sans(
-                  widget.fontSize,
-                  weight: FontWeight.w600,
-                  color: fg,
+    return Semantics(
+      button: true,
+      enabled: live,
+      label: widget.label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: _run,
+        child: Container(
+          width: widget.expand ? double.infinity : null,
+          height: widget.height,
+          alignment: Alignment.center,
+          padding: widget.expand
+              ? null
+              : const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(Radii.button),
+            border: widget.outline
+                ? Border.all(color: AppColors.hairlineStrong)
+                : null,
+          ),
+          child: _busy
+              ? SizedBox(
+                  width: widget.fontSize + 3,
+                  height: widget.fontSize + 3,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                )
+              : Text(
+                  widget.label,
+                  style: AppType.sans(
+                    widget.fontSize,
+                    weight: FontWeight.w600,
+                    color: fg,
+                  ),
                 ),
-              ),
+        ),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import '../../core/money/money_formatter.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -231,8 +232,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   @override
   Widget build(BuildContext context) {
     final balanceStr = _balanceRupees > 0
-        ? '₹${_balanceRupees.toString()}'
-        : '₹0';
+        ? '${MoneyFormatter.ledgerSymbol}$_balanceRupees'
+        : '${MoneyFormatter.ledgerSymbol}0';
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -258,11 +259,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     style: AppType.serif(34, color: AppColors.textPrimary, height: 1.15)),
                 const SizedBox(height: 10),
                 Text(
-                  'Ledger keeps balances that you enter and can correct any time — they are not pulled from a bank. Back up now with Google so your ledger survives a reinstall and can be restored on any device.',
+                  'Ledger keeps balances that you enter and can correct any time — they are not pulled from a bank.',
                   style: AppType.sans(13.5, height: 1.6, color: AppColors.textSecondary),
                 ),
-                const SizedBox(height: 20),
-                _buildBackupCard(),
+                // Only installs still on an anonymous identity need the backup
+                // prompt; signed-in users already have an account.
+                if (ref.watch(currentUserProvider).valueOrNull?.isAnonymous ?? false) ...[
+                  const SizedBox(height: 20),
+                  _buildBackupCard(),
+                ],
                 const SizedBox(height: 24),
                 Text('ACCOUNT TYPE', style: AppType.overline),
                 const SizedBox(height: 9),
@@ -320,7 +325,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                 style: AppType.sans(10.5, color: AppColors.textTertiary))),
                         Expanded(
                           child: Row(children: [
-                            Text('₹', style: AppType.sans(14, weight: FontWeight.w600)),
+                            Text(MoneyFormatter.ledgerSymbol, style: AppType.sans(14, weight: FontWeight.w600)),
                             Expanded(
                               child: TextField(
                                 controller: _balanceController,
@@ -354,7 +359,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       border: Border.all(color: AppColors.hairline),
                     ),
                     child: Column(children: [
-                      _fieldRow('Credit limit (₹)', _limitController, 'e.g. 200000',
+                      _fieldRow('Credit limit (${MoneyFormatter.ledgerSymbol})', _limitController, 'e.g. 200000',
                           digits: true),
                       _fieldRow('Statement day (1–31)', _stmtDayController, 'e.g. 18',
                           digits: true, maxLength: 2),

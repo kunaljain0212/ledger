@@ -15,8 +15,8 @@ void main() {
 
     test('MoneyBucket keeps currencies separate', () {
       final b = MoneyBucket()
-        ..add(const Money(100, currency: 'INR'))
-        ..add(const Money(200, currency: 'USD'));
+        ..add(Money(100, currency: 'INR'))
+        ..add(Money(200, currency: 'USD'));
       expect(b.isMultiCurrency, isTrue);
       expect(b.single, isNull);
     });
@@ -42,20 +42,20 @@ void main() {
     });
 
     test('paise render with two decimals when non-zero', () {
-      expect(MoneyFormatter.magnitude(const Money(9999)), '₹99.99');
-      expect(MoneyFormatter.magnitude(const Money(9905)), '₹99.05');
-      expect(MoneyFormatter.magnitude(const Money(50)), '₹0.50');
-      expect(MoneyFormatter.magnitude(const Money(12450075)), '₹1,24,500.75');
+      expect(MoneyFormatter.magnitude(Money(9999)), '₹99.99');
+      expect(MoneyFormatter.magnitude(Money(9905)), '₹99.05');
+      expect(MoneyFormatter.magnitude(Money(50)), '₹0.50');
+      expect(MoneyFormatter.magnitude(Money(12450075)), '₹1,24,500.75');
     });
 
     test('whole amounts render without a fraction', () {
-      expect(MoneyFormatter.magnitude(const Money(9900)), '₹99');
-      expect(MoneyFormatter.magnitude(Money.zeroINR), '₹0');
+      expect(MoneyFormatter.magnitude(Money(9900)), '₹99');
+      expect(MoneyFormatter.magnitude(Money.zero), '₹0');
     });
 
     test('signed keeps paise', () {
-      expect(MoneyFormatter.signed(const Money(-232050)), '−₹2,320.50');
-      expect(MoneyFormatter.withFlowSign(const Money(101)), '+₹1.01');
+      expect(MoneyFormatter.signed(Money(-232050)), '−₹2,320.50');
+      expect(MoneyFormatter.withFlowSign(Money(101)), '+₹1.01');
     });
   });
 }

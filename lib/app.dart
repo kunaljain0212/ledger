@@ -7,6 +7,7 @@ import 'core/theme/app_theme.dart';
 import 'data/app_settings.dart';
 import 'data/firestore/firebase_providers.dart';
 import 'domain/recurrence.dart';
+import 'features/onboarding/onboarding_gate.dart';
 import 'features/app_lock/lock_controller.dart' as app_lock;
 import 'features/app_lock/lock_screen.dart';
 import 'routing/app_router.dart';
@@ -35,7 +36,10 @@ class LedgerApp extends ConsumerStatefulWidget {
 
 class _LedgerAppState extends ConsumerState<LedgerApp>
     with WidgetsBindingObserver {
-  final _router = buildRouter();
+  /// Mirrors [onboardingStageProvider] so the router re-runs its redirect.
+  late final _stage = ValueNotifier(ref.read(onboardingStageProvider));
+  late final _router =
+      buildRouter(stage: () => _stage.value, refresh: _stage);
 
   /// The calendar day the last catch-up ran for. Seeded to today so the
   /// cold-start catch-up (run once by [ledgerSyncProvider]) isn't duplicated;
@@ -46,6 +50,12 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ref.listenManual(onboardingStageProvider, (_, next) => _stage.value = next);
+    // Signing out or switching accounts must not leave the previous user's
+    // data or preferences on screen while the new identity's streams start.
+    ref.listenManual(authUidProvider, (prev, next) {
+      if (prev != null && prev != next) resetSessionState(ref);
+    });
     // Home-screen widget taps arrive as a Uri (e.g. homeWidget://voice) — both
     // on cold launch and while running. Route them into the app.
     HomeWidget.initiallyLaunchedFromHomeWidget().then(_onWidgetLaunch);
@@ -60,6 +70,7 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _stage.dispose();
     super.dispose();
   }
 
@@ -88,6 +99,9 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
   Widget build(BuildContext context) {
     final appearance =
         ref.watch(appSettingsProvider.select((s) => s.appearance));
+    // Amount-entry prefixes read the ledger currency statically; rebuild the
+    // tree when it changes (only possible while the ledger is empty).
+    final currency = ref.watch(appSettingsProvider.select((s) => s.currency));
     final themeMode = switch (appearance) {
       'Light' => ThemeMode.light,
       'Dark' => ThemeMode.dark,
@@ -114,7 +128,7 @@ class _LedgerAppState extends ConsumerState<LedgerApp>
         final locked =
             ref.watch(app_lock.lockControllerProvider.select((s) => s.locked));
         return KeyedSubtree(
-          key: ValueKey(effectiveBrightness),
+          key: ValueKey((effectiveBrightness, currency)),
           // The lock renders as an opaque overlay above the navigator, so
           // locking/unlocking never disturbs navigation state. The navigator
           // stays mounted (and hidden) underneath; it also means the OS

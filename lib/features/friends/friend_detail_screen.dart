@@ -103,7 +103,7 @@ class _State extends ConsumerState<FriendDetailScreen> {
       settlements: ledger.settlements,
     );
     final primary = balances.isEmpty
-        ? const FriendBalance(currency: 'INR', netMinor: 0)
+        ? FriendBalance(currency: Money.ledgerCurrency, netMinor: 0)
         : balances.first;
 
     final pendingForMe = settlements
@@ -552,7 +552,7 @@ class _State extends ConsumerState<FriendDetailScreen> {
                     inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
                     style: AppType.serif(30),
                     decoration: InputDecoration(
-                      prefixText: '₹ ',
+                      prefixText: '${MoneyFormatter.ledgerSymbol} ',
                       border: const UnderlineInputBorder(),
                     ),
                   ),

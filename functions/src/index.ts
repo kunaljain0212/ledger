@@ -2,7 +2,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { setGlobalOptions } from "firebase-functions/v2";
-import { defineSecret } from "firebase-functions/params";
+import { defineBoolean, defineSecret } from "firebase-functions/params";
 import * as admin from "firebase-admin";
 import OpenAI from "openai";
 import { DateTime } from "luxon";
@@ -14,25 +14,11 @@ import {
   occurrenceKey,
   plannedOccurrences,
 } from "./recurrence";
-import {
-  Aggregates,
-  Criteria,
-  Totals,
-  TxnLike as SearchTxn,
-  addToAggregates,
-  addToTotals,
-  emptyAggregates,
-  decodeCursor,
-  derivedFields,
-  derivedUnchanged,
-  encodeCursor,
-  matches,
-  planNarrow,
-  pushableRange,
-  sortSpec,
-} from "./search";
+import { Criteria, TxnLike as SearchTxn, derivedFields, derivedUnchanged } from "./search";
+import { searchUserTransactions } from "./transaction_search";
 import {
   balanceDeltas,
+  isCashbackTag,
   isStatementCutDay,
   statementChargeDelta,
   statementId,
@@ -45,6 +31,8 @@ setGlobalOptions({ region: "asia-south1", maxInstances: 10 });
 
 const db = admin.firestore();
 const ZONE = "Asia/Kolkata";
+
+export { ledgerMcp } from "./mcp/function";
 
 /**
  * Daily recurring-transaction generation. For every enabled, automatic rule,
@@ -174,7 +162,7 @@ export const generateRecurring = onSchedule(
  * statement day (clamped), matching lib/domain/statements.dart exactly, so the
  * client catch-up and this function can never double-freeze a cycle. Charge
  * math matches `statementChargeDelta`: card-sourced expenses minus card
- * refunds only — bill payments (transfers) and income are never counted.
+ * refunds and tagged cashback credits. Bill payments remain separate.
  */
 export const generateStatements = onSchedule(
   { schedule: "every day 02:00", timeZone: ZONE },
@@ -188,6 +176,9 @@ export const generateStatements = onSchedule(
         .collection("accounts")
         .where("type", "==", "creditCard")
         .get();
+      if (cards.empty) continue;
+      const tags = await userRef.collection("tags").get();
+      const cashbackTagIds = new Set(tags.docs.filter(tag => isCashbackTag(tag.get("name"))).map(tag => tag.id));
 
       for (const cardDoc of cards.docs) {
         const card = cardDoc.data();
@@ -217,7 +208,7 @@ export const generateStatements = onSchedule(
           const d = t.data();
           if (d.deleted === true) continue;
           if (d.statementId != null) continue; // already frozen into a statement
-          const delta = statementChargeDelta(d as TxnLike, cardDoc.id);
+          const delta = statementChargeDelta(d as TxnLike, cardDoc.id, cashbackTagIds);
           if (delta === 0) continue;
           amount += delta;
           included.push(t.id);
@@ -305,6 +296,37 @@ export const deleteAllUserData = onCall(async (req) => {
 });
 
 const OPENAI_API_KEY = defineSecret("OPENAI_API_KEY");
+// Off until the installed builds can pass attestation (sideloaded/debug-signed
+// builds can't); flip with ENFORCE_APP_CHECK=true in functions/.env.<project>.
+const ENFORCE_APP_CHECK = defineBoolean("ENFORCE_APP_CHECK", { default: false });
+
+// The parse is billed per call, and anyone can create an account, so cap both
+// each user and the whole project per day.
+export const VOICE_DAILY_PER_USER = 50;
+export const VOICE_DAILY_GLOBAL = 1000;
+const MAX_TRANSCRIPT_CHARS = 1000;
+
+/**
+ * Counts one voice parse against today's per-user and global limits, or throws
+ * resource-exhausted. Counters live in `rateLimits/`, which the security rules
+ * leave closed to clients; `expireAt` lets a Firestore TTL policy clear them.
+ */
+async function consumeVoiceQuota(uid: string): Promise<void> {
+  const day = DateTime.now().setZone(ZONE).toISODate();
+  const expireAt = admin.firestore.Timestamp.fromMillis(Date.now() + 3 * 864e5);
+  const userRef = db.doc(`rateLimits/voice_${day}_${uid}`);
+  const globalRef = db.doc(`rateLimits/voice_${day}_global`);
+  await db.runTransaction(async (tx) => {
+    const [u, g] = await tx.getAll(userRef, globalRef);
+    const userCount = (u.get("count") as number | undefined) ?? 0;
+    const globalCount = (g.get("count") as number | undefined) ?? 0;
+    if (userCount >= VOICE_DAILY_PER_USER || globalCount >= VOICE_DAILY_GLOBAL) {
+      throw new HttpsError("resource-exhausted", "Daily voice limit reached.");
+    }
+    tx.set(userRef, { count: userCount + 1, expireAt });
+    tx.set(globalRef, { count: globalCount + 1, expireAt });
+  });
+}
 
 /**
  * Parse a spoken sentence into a single draft transaction. Callable, requires
@@ -324,15 +346,22 @@ export const parseVoiceTransaction = onCall(
     if (!req.auth?.uid) {
       throw new HttpsError("unauthenticated", "Sign-in required.");
     }
+    if (ENFORCE_APP_CHECK.value() && !req.app) {
+      throw new HttpsError("failed-precondition", "App verification required.");
+    }
     const transcript = String(req.data?.transcript ?? "").trim();
     if (!transcript) {
       throw new HttpsError("invalid-argument", "transcript is required.");
     }
-    const accounts = Array.isArray(req.data?.accounts) ? req.data.accounts : [];
-    const tags = Array.isArray(req.data?.tags) ? req.data.tags : [];
-    const connections = Array.isArray(req.data?.connections)
-      ? req.data.connections
-      : [];
+    if (transcript.length > MAX_TRANSCRIPT_CHARS) {
+      throw new HttpsError("invalid-argument", "transcript is too long.");
+    }
+    // Bound the prompt size: the lists are inlined into the model request.
+    const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 200) : []);
+    const accounts = list(req.data?.accounts);
+    const tags = list(req.data?.tags);
+    const connections = list(req.data?.connections);
+    await consumeVoiceQuota(req.auth.uid);
 
     const openai = new OpenAI({ apiKey: OPENAI_API_KEY.value() });
     const resp = await openai.chat.completions.create({
@@ -627,165 +656,11 @@ export const indexTransaction = onDocumentWritten(
   }
 );
 
-/**
- * Callable responses go out as plain JSON, where a Firestore `Timestamp` would
- * arrive as `{_seconds, _nanoseconds}` — unparseable by the client's model. ISO
- * strings survive the trip (`LedgerTransaction.fromMap` reads them).
- */
-function jsonSafe(data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) {
-    out[k] =
-      v instanceof admin.firestore.Timestamp ? v.toDate().toISOString() : v;
-  }
-  return out;
-}
-
-/** Documents one call may walk before giving up and flagging the page. */
-const MAX_SCAN = 2000;
-/** Documents fetched per round trip while filling a page. */
-const SCAN_CHUNK = 200;
-
-/**
- * One page of Activity, filtered and sorted across the user's entire ledger.
- *
- * Input:  `Criteria` (see search.ts) — q, kind, tagId, tagIdsAny, accountId,
- *         from, to, minMinor, maxMinor, uncategorized, recurring, split, sort,
- *         cursor, limit.
- * Output: `{ rows, nextCursor, degraded, scanned }`.
- *
- * `degraded` is true when the scan hit [MAX_SCAN] before filling the page: the
- * rows returned are correct, but there may be more matches further down. It
- * happens when the criteria are mostly residual — an amount range under date
- * ordering, say — and the client says so rather than implying a complete list.
- *
- * Balance corrections are not in this collection (they live in
- * `balanceAdjustments`, which the client already streams *in full*), so the app
- * merges those in locally with the same predicate. Nothing here is windowed.
- */
+/** App and MCP use the same user-scoped search and aggregate implementation. */
 export const searchTransactions = onCall(async (req) => {
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Sign-in required.");
-
-  const c = (req.data ?? {}) as Criteria;
-  const limit = Math.min(Math.max(Math.trunc(c.limit ?? 50), 1), 100);
-  const spec = sortSpec(c.sort);
-  const narrow = planNarrow(c);
-  const range = pushableRange(c, spec);
-  const dir: "asc" | "desc" = spec.desc ? "desc" : "asc";
-  const col = db.collection("users").doc(uid).collection("transactions");
-
-  const build = (afterValue?: unknown, afterId?: string) => {
-    let q: admin.firestore.Query = col.where("deleted", "==", false);
-    if (narrow) {
-      q = q.where(
-        narrow.field,
-        narrow.op as admin.firestore.WhereFilterOp,
-        narrow.value
-      );
-    }
-    if (range.from) q = q.where("date", ">=", range.from);
-    // Dates are stored as full ISO strings (`2026-07-25T00:00:00.000`), so the
-    // upper bound must run past end-of-day or same-day rows drop out.
-    if (range.to) q = q.where("date", "<=", `${range.to}T99`);
-    if (range.minMinor != null) q = q.where("amountMinor", ">=", range.minMinor);
-    if (range.maxMinor != null) q = q.where("amountMinor", "<=", range.maxMinor);
-    q = q
-      .orderBy(spec.field, dir)
-      // Second key makes the cursor stable when many rows share a sort value.
-      .orderBy(admin.firestore.FieldPath.documentId(), dir);
-    if (afterValue !== undefined && afterId) {
-      q = q.startAfter(afterValue, col.doc(afterId));
-    }
-    return q.limit(SCAN_CHUNK);
-  };
-
-  const start = decodeCursor(c.cursor);
-  let afterValue: unknown = start?.v;
-  let afterId: string | undefined = start?.id;
-  const rows: Record<string, unknown>[] = [];
-  let scanned = 0;
-  let exhausted = false;
-
-  // The header's figures describe the whole result set, so the first page keeps
-  // scanning past its own last row to count the rest. Later pages inherit those
-  // figures rather than paying for the walk again.
-  const wantTotals = !c.cursor;
-  const totals: Totals = { count: 0, incomeMinor: 0, spendingMinor: 0 };
-  // Insights reads the same walk: per-tag spend, per-day flow and the largest
-  // expenses, over every matching row rather than the page.
-  const aggregates: Aggregates = emptyAggregates();
-  // Where the next page resumes. Held separately from the scan position, which
-  // the totals walk pushes well past the end of this page.
-  let pageEndValue: unknown;
-  let pageEndId: string | undefined;
-  let moreMatches = false;
-
-  while (scanned < MAX_SCAN) {
-    const snap = await build(afterValue, afterId).get();
-    if (snap.empty) {
-      exhausted = true;
-      break;
-    }
-    for (const doc of snap.docs) {
-      scanned++;
-      const data = doc.data() as SearchTxn;
-      afterValue = (data as Record<string, unknown>)[spec.field];
-      afterId = doc.id;
-      if (!matches(data, c)) continue;
-      if (rows.length < limit) {
-        rows.push({ id: doc.id, ...jsonSafe(doc.data()) });
-        if (rows.length === limit) {
-          pageEndValue = afterValue;
-          pageEndId = afterId;
-        }
-      } else {
-        moreMatches = true;
-      }
-      if (wantTotals) {
-        addToTotals(data, totals);
-        addToAggregates(data, aggregates, () => ({
-          id: doc.id,
-          ...jsonSafe(doc.data()),
-        }));
-      }
-    }
-    if (snap.size < SCAN_CHUNK) {
-      exhausted = true;
-      break;
-    }
-    // Nothing left to learn once the page is full and the totals are in hand.
-    if (rows.length >= limit && !wantTotals) break;
-  }
-
-  // Resume from the page's last *returned* row, not the last scanned one. The
-  // scan runs to the end of its 200-document chunk after the page is full (and,
-  // on a first page, right to the end of the result set), so a cursor built from
-  // the scan position would skip every match in between.
-  //
-  // A first page knows for certain whether anything follows, because the totals
-  // walk already looked. Later pages hand back a cursor and let the next call
-  // find out — at worst that costs one empty page, never a lost row.
-  let nextCursor: string | null = null;
-  if (pageEndId !== undefined && pageEndValue !== undefined) {
-    if (!wantTotals || moreMatches) {
-      nextCursor = encodeCursor({
-        v: pageEndValue as string | number,
-        id: pageEndId,
-      });
-    }
-  }
-
-  return {
-    rows,
-    nextCursor,
-    degraded: !exhausted && rows.length < limit,
-    scanned,
-    // `exact` is false when MAX_SCAN cut the walk short: the figures are a floor,
-    // not a total, and the client says so rather than quoting them flat.
-    totals: wantTotals ? { ...totals, exact: exhausted } : null,
-    aggregates: wantTotals ? aggregates : null,
-  };
+  return searchUserTransactions(db, uid, (req.data ?? {}) as Criteria);
 });
 
 // Rows written before [indexTransaction] existed carry no derived fields, and a

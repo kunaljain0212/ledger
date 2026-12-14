@@ -32,10 +32,10 @@ void main() {
 
   group('transactionsCsv', () {
     LedgerRepository repo() => InMemoryLedgerRepository(LedgerData(
-          accounts: const [
+          accounts: [
             Account(id: 'acc1', name: 'HDFC Bank', type: AccountType.bank),
           ],
-          subAccounts: const [
+          subAccounts: [
             SubAccount(
                 id: 'sub1',
                 accountId: 'acc1',

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/money/money.dart';
+import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
 
 /// Positions a tooltip bubble just above [anchor], clamped so it never
@@ -67,7 +69,10 @@ class ChartTooltipBubble extends StatelessWidget {
             border: Border.all(color: AppColors.hairlineStrong),
             boxShadow: const [
               BoxShadow(
-                  color: Color(0x30000000), blurRadius: 12, offset: Offset(0, 4)),
+                color: Color(0x30000000),
+                blurRadius: 12,
+                offset: Offset(0, 4),
+              ),
             ],
           ),
           child: Column(
@@ -79,4 +84,25 @@ class ChartTooltipBubble extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Formats the change between two consecutive chart values as a compact
+/// "+12% vs Jun" string (percent when the base allows it, absolute delta
+/// otherwise; absolute deltas are suppressed while balances are hidden).
+String? chartDeltaVs(
+  int cur,
+  int prev,
+  String vsLabel, {
+  required bool hidden,
+}) {
+  final diff = cur - prev;
+  if (diff == 0) return 'No change vs $vsLabel';
+  final sign = diff > 0 ? '+' : '−';
+  if (prev != 0) {
+    final pct = diff.abs() / prev.abs() * 100;
+    final s = pct >= 10 ? pct.round().toString() : pct.toStringAsFixed(1);
+    return '$sign$s% vs $vsLabel';
+  }
+  if (hidden) return null; // Don't leak an absolute amount through the delta.
+  return '$sign${MoneyFormatter.magnitude(Money(diff))} vs $vsLabel';
 }

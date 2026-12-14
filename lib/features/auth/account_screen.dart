@@ -10,9 +10,10 @@ import '../../data/ledger_data.dart';
 import '../../data/providers.dart';
 import '../../widgets/async.dart';
 import '../../widgets/common.dart';
+import 'auth_service.dart';
 
 /// Account & backup: links the device-bound anonymous identity to a permanent
-/// provider (Google via the provider web flow, or email+password) so the
+/// provider (Google or email+password) so the
 /// ledger survives reinstall and device changes (ADR-0001).
 ///
 /// Distinct from the app lock, which only gates opening the app on this device
@@ -74,8 +75,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       };
       if (inUse.contains(e.code) && onInUse != null) {
         await onInUse(e);
-      } else {
-        _snack(_describeAuthError(e), error: true);
+      } else if (!isAuthCancel(e)) {
+        _snack(describeAuthError(e), error: true);
       }
     } catch (e) {
       _snack('Something went wrong: $e', error: true);
@@ -182,8 +183,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         backgroundColor: AppColors.surface,
         title: Text('Sign out?', style: AppType.sans(16, weight: FontWeight.w600)),
         content: Text(
-          'Your ledger stays safely backed up to your account, but this app '
-          'will start over with a fresh, empty ledger until you sign in again.',
+          'Your ledger stays with your account. Sign in again with the same '
+          'account to see it.',
           style: AppType.sans(13, height: 1.5, color: AppColors.textSecondary),
         ),
         actions: [
@@ -203,9 +204,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     );
     if (confirmed != true) return;
     await _run('signout', () async {
-      await ref.read(authServiceProvider).signOutToAnonymous();
       _resetLocalLedger();
-      _snack('Signed out. This device now has a fresh, empty ledger.');
+      await ref.read(authServiceProvider).signOut();
     });
   }
 
@@ -493,8 +493,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       ),
       const SizedBox(height: 16),
       Text(
-        'Signing out leaves this backup untouched; the app continues with a '
-        'fresh, empty ledger on this device until you sign in again.',
+        'Signing out leaves your ledger untouched in your account; sign in '
+        'again with the same account to get back to it.',
         style: AppType.sans(11, height: 1.5, color: AppColors.textTertiary),
       ),
     ];
@@ -518,34 +518,5 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         ),
       ]),
     );
-  }
-}
-
-/// Human copy for FirebaseAuthException codes surfaced by this screen.
-String _describeAuthError(FirebaseAuthException e) {
-  switch (e.code) {
-    case 'invalid-email':
-      return 'That email address doesn\'t look right.';
-    case 'weak-password':
-      return 'That password is too weak — use at least 6 characters.';
-    case 'wrong-password':
-    case 'invalid-credential':
-      return 'Wrong password for that account.';
-    case 'user-not-found':
-      return 'No account exists for that email.';
-    case 'user-disabled':
-      return 'That account has been disabled.';
-    case 'too-many-requests':
-      return 'Too many attempts — try again in a little while.';
-    case 'network-request-failed':
-      return 'No connection — check your network and try again.';
-    case 'web-context-canceled':
-    case 'user-cancelled':
-    case 'canceled':
-      return 'Sign-in was cancelled.';
-    case 'operation-not-allowed':
-      return 'This sign-in method isn\'t enabled for the app yet.';
-    default:
-      return 'Sign-in failed (${e.code}). Please try again.';
   }
 }

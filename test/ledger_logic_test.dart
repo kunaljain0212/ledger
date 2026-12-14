@@ -139,7 +139,7 @@ void main() {
   group('net-worth signs & card utilisation', () {
     LedgerData data({required int cardBalanceMinor, bool archiveBankSub = false}) =>
         LedgerData(
-          accounts: const [
+          accounts: [
             Account(id: 'bank', name: 'Bank', type: AccountType.bank),
             Account(
               id: 'card',
@@ -215,8 +215,8 @@ void main() {
             destination: dst);
 
     final repo = InMemoryLedgerRepository(LedgerData(
-      accounts: const [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
-      subAccounts: const [
+      accounts: [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+      subAccounts: [
         SubAccount(id: 'sav', accountId: 'bank', name: 'Savings', currentBalanceMinor: 5000000),
       ],
       tags: const [],
@@ -376,8 +376,8 @@ void main() {
   group('spending by tag', () {
     // 8 tags: t1..t7 spend 700..100, t8 spends then refunds the same amount.
     final repo = InMemoryLedgerRepository(LedgerData(
-      accounts: const [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
-      subAccounts: const [
+      accounts: [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+      subAccounts: [
         SubAccount(id: 'sav', accountId: 'bank', name: 'Savings'),
       ],
       tags: [

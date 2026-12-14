@@ -60,8 +60,8 @@ LedgerTransaction _txn(String id, int minor, {String title = '', DateTime? date}
 /// (synthetic `adj_` row, which is never a transaction document).
 InMemoryLedgerRepository _repo({bool withCorrection = false}) =>
     InMemoryLedgerRepository(LedgerData(
-      accounts: const [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
-      subAccounts: const [
+      accounts: [Account(id: 'bank', name: 'Bank', type: AccountType.bank)],
+      subAccounts: [
         SubAccount(id: 'sav', accountId: 'bank', name: 'Savings')
       ],
       tags: const [Tag(id: 'dine', name: 'Dining')],

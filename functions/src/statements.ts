@@ -40,19 +40,24 @@ export function statementId(cardAccountId: string, periodStart: DateTime): strin
 export interface TxnLike {
   kind: string;
   amountMinor: number;
+  tagId?: string | null;
   source?: { accountId?: string } | null;
   destination?: { accountId?: string } | null;
+}
+
+export function isCashbackTag(name: unknown): boolean {
+  return typeof name === "string" && name.trim().toLowerCase() === "cashback";
 }
 
 /**
  * How much a transaction adds to a card's frozen statement balance — a
  * faithful port of the Dart `statementChargeDelta`:
  * - expense sourced from the card → +amount (a purchase);
- * - refund to the card → −amount;
- * - transfers (bill payments), income, adjustments → 0. Payments are tracked
+ * - refund or cashback to the card → −amount;
+ * - transfers (bill payments), other income, adjustments → 0. Payments are tracked
  *   via `paidMinor`, never counted into the frozen amount.
  */
-export function statementChargeDelta(t: TxnLike, cardAccountId: string): number {
+export function statementChargeDelta(t: TxnLike, cardAccountId: string, cashbackTagIds?: ReadonlySet<string>): number {
   const srcOnCard = t.source?.accountId === cardAccountId;
   const dstOnCard = t.destination?.accountId === cardAccountId;
   switch (t.kind) {
@@ -60,6 +65,8 @@ export function statementChargeDelta(t: TxnLike, cardAccountId: string): number 
       return srcOnCard ? t.amountMinor : 0;
     case "refund":
       return dstOnCard ? -t.amountMinor : 0;
+    case "income":
+      return dstOnCard && t.tagId && cashbackTagIds?.has(t.tagId) ? -t.amountMinor : 0;
     default:
       return 0;
   }

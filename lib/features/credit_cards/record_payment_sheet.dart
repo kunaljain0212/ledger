@@ -238,7 +238,7 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 child: Row(children: [
                   SizedBox(width: 64, child: Text('Amount', style: AppType.label.copyWith(fontWeight: FontWeight.w500))),
-                  Text('₹', style: AppType.sans(15, weight: FontWeight.w500, color: AppColors.textSecondary)),
+                  Text(MoneyFormatter.ledgerSymbol, style: AppType.sans(15, weight: FontWeight.w500, color: AppColors.textSecondary)),
                   const SizedBox(width: 4),
                   Expanded(
                     child: TextField(

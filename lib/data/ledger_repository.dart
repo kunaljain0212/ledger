@@ -13,6 +13,7 @@ import '../domain/recurrence.dart'
 import 'firestore/transaction_search.dart' show TxnAggregates;
 import 'firestore/transaction_writer.dart' show TransactionWriter;
 import 'ledger_data.dart';
+import 'net_worth_projection.dart';
 
 /// Abstraction over the ledger data source. The UI depends only on this
 /// interface; it is backed by a live Firestore snapshot (see
@@ -131,7 +132,7 @@ class InMemoryLedgerRepository implements LedgerRepository {
     // silently understate account totals and net worth (ledger integrity).
     final subs =
         _data.subAccounts.where((s) => s.accountId == accountId).toList();
-    if (subs.isEmpty) return Money.zeroINR;
+    if (subs.isEmpty) return Money.zero;
     var total = 0;
     final currency = subs.first.currency;
     for (final s in subs) {
@@ -144,7 +145,7 @@ class InMemoryLedgerRepository implements LedgerRepository {
   Money accountBalanceAsOf(String accountId, DateTime asOf) {
     final subs =
         _data.subAccounts.where((s) => s.accountId == accountId).toList();
-    if (subs.isEmpty) return Money.zeroINR;
+    if (subs.isEmpty) return Money.zero;
     var total = 0;
     for (final s in subs) {
       total += s.currentBalanceMinor;
@@ -309,6 +310,7 @@ class Statistics {
     required this.tagSpends,
     required this.months,
     required this.netWorthSeries,
+    this.netWorthProjection = const [],
     required this.buckets,
     required this.largest,
     required this.incomeMinor,
@@ -338,6 +340,9 @@ class Statistics {
   /// after that point (a salary booked ahead for tomorrow) are reversed out, so
   /// a future entry lifts today's headline but never the history.
   final List<int> netWorthSeries;
+
+  /// Quarterly estimates anchored at today's reconstructed net worth.
+  final List<NetWorthProjectionPoint> netWorthProjection;
 
   /// The filtered flow series for the income-vs-spending chart, bucketed by day,
   /// week or month depending on how long the window is.
@@ -403,6 +408,7 @@ class Statistics {
     TxnFilters filter = const TxnFilters(),
     String rangeLabel = 'This month',
     DateTime? now,
+    LedgerRepository? netWorthRepo,
   }) {
     final windowed = filter.copyWith(range: () => range);
     final flow = LocalFlow();
@@ -435,6 +441,7 @@ class Statistics {
       incomeMinor: flow.incomeMinor,
       spendingMinor: flow.spendingMinor,
       now: now,
+      netWorthRepo: netWorthRepo,
     );
   }
 
@@ -452,6 +459,7 @@ class Statistics {
     String rangeLabel = 'This month',
     bool exact = true,
     DateTime? now,
+    LedgerRepository? netWorthRepo,
   }) =>
       Statistics._build(
         repo,
@@ -468,6 +476,7 @@ class Statistics {
         spendingMinor: spendingMinor,
         exact: exact,
         now: now,
+        netWorthRepo: netWorthRepo,
       );
 
   /// The half both factories share: ranking, bucketing and the stock figures.
@@ -483,6 +492,7 @@ class Statistics {
     required int spendingMinor,
     bool exact = true,
     DateTime? now,
+    LedgerRepository? netWorthRepo,
   }) {
     // Spending by tag, ranked. Every tag is returned; the screen shows the top
     // few and folds the tail into an expandable "Other" row, so the tail is
@@ -504,13 +514,18 @@ class Statistics {
     ];
 
     // The net-worth sparkline's own series: trailing six calendar months of
-    // unfiltered flow, ending at the month the window ends in.
+    // unfiltered flow, ending at the selected month or today.
+    final today = recurrenceToday(now);
+    final currentMonth = DateTime(today.year, today.month);
+    final selectedMonth = DateTime(range.end.year, range.end.month);
+    final anchor = selectedMonth.isAfter(currentMonth) ? currentMonth : selectedMonth;
+    final positionRepo = netWorthRepo ?? repo;
+    final transactions = positionRepo.transactions;
     final months = <MonthFlow>[];
-    final anchor = DateTime(range.end.year, range.end.month);
     for (var i = 5; i >= 0; i--) {
       final m = DateTime(anchor.year, anchor.month - i);
       var inc = 0, spd = 0;
-      for (final t in repo.transactions) {
+      for (final t in transactions) {
         if (t.date.year != m.year || t.date.month != m.month) continue;
         if (t.kind == TransactionKind.income) inc += t.amountMinor;
         if (t.kind == TransactionKind.expense) spd += t.analyticsMinor;
@@ -519,26 +534,36 @@ class Statistics {
       months.add(MonthFlow(_monthAbbr[m.month - 1], inc, spd));
     }
 
-    // Average daily spend over elapsed calendar days in the window (up to
-    // today), not just days with a recorded transaction.
-    final today = recurrenceToday(now);
-
     // Liabilities are stored negative, so net worth is just the sum of every
     // counted account's balance.
+    final includedAccountIds = {
+      for (final account in positionRepo.accounts)
+        if (account.includeInNetWorth) account.id,
+    };
     final netWorthSeries = <int>[
       for (var i = 5; i >= 0; i--)
         () {
           final monthEnd = DateTime(anchor.year, anchor.month - i + 1, 0);
           final asOf = monthEnd.isAfter(today) ? today : monthEnd;
           var total = 0;
-          for (final a in repo.accounts) {
-            if (a.includeInNetWorth) {
-              total += repo.accountBalanceAsOf(a.id, asOf).minorUnits;
-            }
+          for (final accountId in includedAccountIds) {
+            total += positionRepo.accountBalanceAsOf(accountId, asOf).minorUnits;
           }
           return total;
         }(),
     ];
+    final netWorthProjection = anchor == currentMonth
+        ? projectNetWorth(
+            currentMonth: currentMonth,
+            currentMinor: netWorthSeries.last,
+            accountIds: includedAccountIds,
+            transactions: transactions,
+            hasMoreTransactions: positionRepo.hasMoreTransactions,
+          )
+        : const <NetWorthProjectionPoint>[];
+
+    // Average daily spend over elapsed calendar days, including days without
+    // a recorded transaction.
     final winStart = dayStart(range.start);
     final winEnd = dayStart(range.end);
     final effEnd = winEnd.isAfter(today) ? today : winEnd;
@@ -592,6 +617,7 @@ class Statistics {
       tagSpends: tagSpends,
       months: months,
       netWorthSeries: netWorthSeries,
+      netWorthProjection: netWorthProjection,
       buckets: flowBuckets(range, byDay),
       largest: largest,
       incomeMinor: incomeMinor,

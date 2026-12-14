@@ -1,3 +1,4 @@
+import '../../core/money/money.dart';
 import 'dart:async';
 
 import 'package:cloud_functions/cloud_functions.dart';
@@ -339,7 +340,7 @@ LedgerTransaction buildVoiceTransaction(
     amountMinor: amountMinor,
     currency: (json['currency'] as String?)?.trim().isNotEmpty == true
         ? json['currency'] as String
-        : 'INR',
+        : Money.ledgerCurrency,
     date: DateTime.now(),
     description: (note == null || note.isEmpty) ? null : note,
     // Transfer moves source -> destination; income/refund land in destination;
@@ -542,7 +543,7 @@ Future<SharedExpense?> createVoiceSplit(
   return writer.createSharedExpense(
     connection: s.connection,
     title: s.title,
-    currency: 'INR',
+    currency: Money.ledgerCurrency,
     totalMinor: s.totalMinor,
     date: DateTime.now(),
     method: SplitMethod.equal,

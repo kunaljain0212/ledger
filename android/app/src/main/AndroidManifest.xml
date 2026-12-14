@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Firebase Auth and cloud sync also need network access in release. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Local reminders (flutter_local_notifications): runtime permission on
          Android 13+, and boot receiver so inexact scheduled reminders survive

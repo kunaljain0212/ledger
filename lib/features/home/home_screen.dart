@@ -73,42 +73,183 @@ class HomeScreen extends ConsumerWidget {
               const _HomeSkeleton()
             else ...[
               const SizedBox(height: Insets.lg),
-              _NetWorthCard(
-                summary: summary,
-                hidden: hidden,
-                onAssets: onOpenAccounts,
-                onCardDebt: onOpenCreditCards,
-              ),
+              // Without accounts there is no net worth to show — say so
+              // instead of presenting an unknown as a verified zero.
+              if (repo.accounts.isEmpty)
+                const _NetWorthUnset()
+              else
+                _NetWorthCard(
+                  summary: summary,
+                  hidden: hidden,
+                  onAssets: onOpenAccounts,
+                  onCardDebt: onOpenCreditCards,
+                ),
               if (_overdue(repo) case final ov?) ...[
                 const SizedBox(height: Insets.md),
                 _OverdueBanner(
                     info: ov, hidden: hidden, onTap: () => context.push('/card', extra: ov.cardId)),
               ],
               const SizedBox(height: Insets.section),
-              _ThisMonth(
-                summary: summary,
-                hidden: hidden,
-                onStats: onOpenStats,
-                onIncome: () => onOpenActivity?.call(
-                    const ActivityViewRequest(kindFilter: 'Income')),
-                onSpending: () => onOpenActivity?.call(
-                    const ActivityViewRequest(kindFilter: 'Expenses')),
-              ),
+              if (repo.transactions.isEmpty)
+                const _FirstTransaction()
+              else
+                _ThisMonth(
+                  summary: summary,
+                  hidden: hidden,
+                  onStats: onOpenStats,
+                  onIncome: () => onOpenActivity?.call(
+                      const ActivityViewRequest(kindFilter: 'Income')),
+                  onSpending: () => onOpenActivity?.call(
+                      const ActivityViewRequest(kindFilter: 'Expenses')),
+                ),
               const _FriendsCard(),
-              const SizedBox(height: Insets.section),
-              _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
+              if (repo.accounts.isNotEmpty) ...[
+                const SizedBox(height: Insets.section),
+                _AccountsPreview(repo: repo, hidden: hidden, onSeeAll: onOpenAccounts),
+              ],
               if (_upcoming(repo).isNotEmpty) ...[
                 const SizedBox(height: Insets.section),
                 _ComingUp(repo: repo, items: _upcoming(repo), hidden: hidden),
               ],
-              const SizedBox(height: Insets.section),
-              _Recent(
-                repo: repo,
-                hidden: hidden,
-                transactions: recent,
-                onHistory: () => onOpenActivity?.call(const ActivityViewRequest()),
-              ),
+              if (recent.isNotEmpty) ...[
+                const SizedBox(height: Insets.section),
+                _Recent(
+                  repo: repo,
+                  hidden: hidden,
+                  transactions: recent,
+                  onHistory: () => onOpenActivity?.call(const ActivityViewRequest()),
+                ),
+              ],
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Net-worth slot before any account exists: an invitation, never a ₹0.
+class _NetWorthUnset extends StatelessWidget {
+  const _NetWorthUnset();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+        decoration: BoxDecoration(
+          color: AppColors.inkCard,
+          borderRadius: BorderRadius.circular(Radii.heroCard),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'NET WORTH',
+              style: AppType.sans(
+                11.5,
+                weight: FontWeight.w500,
+                color: AppColors.textOnInk.withValues(alpha: .55),
+                letterSpacing: .7,
+              ),
+            ),
+            const SizedBox(height: 9),
+            Text(
+              'Not set up yet',
+              style: AppType.serif(32, color: AppColors.textOnInk),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Add what you hold — bank, cash, investments, cards — and Ledger '
+              'shows what you own, from your own numbers.',
+              style: AppType.sans(
+                12.5,
+                height: 1.5,
+                color: AppColors.textOnInk.withValues(alpha: .6),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextButton(
+              onPressed: () => context.push('/onboarding'),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                minimumSize: const Size(0, 44),
+                backgroundColor: AppColors.textOnInk.withValues(alpha: .1),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(Radii.button),
+                ),
+              ),
+              child: Text(
+                'Add an account',
+                style: AppType.sans(
+                  13.5,
+                  weight: FontWeight.w600,
+                  color: AppColors.textOnInk,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Empty dashboard: points at the one next useful action, and makes the other
+/// features discoverable without asking anything of the user.
+class _FirstTransaction extends StatelessWidget {
+  const _FirstTransaction();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Insets.xl),
+      child: SurfaceCard(
+        padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                'Your financial picture starts here.',
+                style: AppType.serif(24, height: 1.2),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Add your first transaction to begin understanding where your '
+              'money goes.',
+              style: AppType.sans(
+                13.5,
+                height: 1.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            BusyButton(
+              label: 'Add your first transaction',
+              height: 48,
+              fontSize: 14.5,
+              color: AppColors.green,
+              onTap: () async => context.push('/add'),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => context.push('/friends'),
+              style: TextButton.styleFrom(
+                minimumSize: const Size.fromHeight(44),
+              ),
+              child: Text(
+                'Split expenses with friends →',
+                style: AppType.sans(
+                  13,
+                  weight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -843,7 +984,7 @@ class _FriendsCard extends ConsumerWidget {
         settlements: ledger.settlements,
       );
       for (final b in bals) {
-        if (b.currency != 'INR') continue;
+        if (b.currency != Money.ledgerCurrency) continue;
         if (b.netMinor > 0) owed += b.netMinor;
         if (b.netMinor < 0) owe += -b.netMinor;
       }

@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +9,7 @@ import '../../core/money/money_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../data/analytics.dart';
 import '../../data/firestore/firebase_providers.dart';
 import '../../data/firestore/shared_providers.dart';
 import '../../data/ledger_repository.dart';
@@ -92,9 +94,18 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
 
   bool get _isEditing => _editing != null;
 
+  /// True when this entry would be the user's first transaction — tracked for
+  /// the activation funnel (no amounts or text are ever sent).
+  bool _first = false;
+
   @override
   void initState() {
     super.initState();
+    final repo = ref.read(ledgerRepositoryProvider);
+    if (widget.args?.edit == null && repo.loaded && repo.transactions.isEmpty) {
+      _first = true;
+      ref.read(analyticsProvider).log('first_transaction_started', {'kind': _type.name});
+    }
     // Prefill from an edited or duplicated transaction.
     _suggestedTag = widget.args?.suggestedTagName;
     final seed = widget.args?.edit ?? widget.args?.template;
@@ -156,14 +167,13 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   }
 
   bool get _isTransfer => _type == TransactionKind.transfer;
-  bool get _isIncome => _type == TransactionKind.income;
+  bool get _isCredit =>
+      _type == TransactionKind.income || _type == TransactionKind.refund;
 
   /// Kinds whose money lives in `destination` and use the single account
   /// picker (income, refund, adjustment).
   bool get _isDestinationKind =>
-      _type == TransactionKind.income ||
-      _type == TransactionKind.refund ||
-      _type == TransactionKind.adjustment;
+      _isCredit || _type == TransactionKind.adjustment;
 
   /// The entered amount (or the result of an entered sum) in minor units
   /// (paise), without truncation; 0 while empty or malformed.
@@ -176,10 +186,18 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
   String? _sourceError;
   String? _destError;
 
+  /// Before the user has any account, an expense or income can still be
+  /// recorded: it counts in spending/income but moves no balance (net worth
+  /// stays unset rather than inventing a ₹0 account).
+  bool _accountOptional(LedgerRepository repo) =>
+      repo.accounts.isEmpty &&
+      (_type == TransactionKind.expense || _type == TransactionKind.income);
+
   /// Fills the field errors and returns whether the form can be saved.
   bool _validate() {
-    final amount = _amountMinor <= 0 ? 'Enter an amount above ₹0' : null;
-    final source = _sourceSubId == null
+    final repo = ref.read(ledgerRepositoryProvider);
+    final amount = _amountMinor <= 0 ? 'Enter an amount above ${MoneyFormatter.ledgerSymbol}0' : null;
+    final source = _sourceSubId == null && !_accountOptional(repo)
         ? (_isDestinationKind ? 'Choose the account it came into' : 'Choose the account it came from')
         : null;
     final dest = !_isTransfer
@@ -208,6 +226,7 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
 
   String get _amtLabel => switch (_type) {
         TransactionKind.income => 'AMOUNT RECEIVED',
+        TransactionKind.refund => 'AMOUNT REFUNDED',
         TransactionKind.transfer => 'AMOUNT TO MOVE',
         _ => 'AMOUNT SPENT',
       };
@@ -432,6 +451,16 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
       } else {
         await writer.create(txn);
       }
+      if (_first) {
+        final created =
+            ref.read(authServiceProvider).currentUser?.metadata.creationTime;
+        ref.read(analyticsProvider).log('first_transaction_completed', {
+          'kind': _type.name,
+          'has_account': (source ?? dest) != null ? 1 : 0,
+          if (created != null)
+            'seconds_since_signup': DateTime.now().difference(created).inSeconds,
+        });
+      }
       if (mounted) {
         final verb = _isEditing ? 'updated' : 'saved';
         final created = tagId != null && _tagId == null && suggestion != null
@@ -442,6 +471,12 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
         widget.onClose?.call();
       }
     } catch (e) {
+      if (_first) {
+        ref.read(analyticsProvider).log('first_transaction_failed', {
+          'kind': _type.name,
+          'error_code': e is FirebaseException ? e.code : e.runtimeType.toString(),
+        });
+      }
       if (mounted) {
         setState(() => _saving = false);
         _snack("Couldn't save — nothing was written. Your entry is kept.");
@@ -521,8 +556,8 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
     _baseline ??= _snapshot();
 
     final money = Money(_amountMinor);
-    final signPrefix = _isIncome ? '+ ' : (_type == TransactionKind.expense ? '− ' : '');
-    final amtColor = _isIncome ? AppColors.green : AppColors.textPrimary;
+    final signPrefix = _isCredit ? '+ ' : (_type == TransactionKind.expense ? '− ' : '');
+    final amtColor = _isCredit ? AppColors.green : AppColors.textPrimary;
 
     // Card-spend note: expense whose source sub-account belongs to a card.
     final sourceSub = repo.subAccounts.where((s) => s.id == _sourceSubId).firstOrNull;
@@ -590,7 +625,8 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                 for (final t in const [
                   TransactionKind.expense,
                   TransactionKind.income,
-                  TransactionKind.transfer
+                  TransactionKind.transfer,
+                  TransactionKind.refund,
                 ])
                   Expanded(
                       child: _Segment(t, selected: _type == t, onTap: () {
@@ -608,24 +644,26 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                       weight: FontWeight.w500, color: AppColors.textTertiary, letterSpacing: 1.1)),
               const SizedBox(height: 8),
               Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-                Text('$signPrefix₹', style: AppType.serif(52, color: amtColor)),
-                IntrinsicWidth(
-                  child: TextField(
-                    controller: _amountCtrl,
-                    focusNode: _amountFocus,
-                    autofocus: !_seeded,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [AmountInputFormatter(maxIntDigits: _maxIntDigits)],
-                    textInputAction: TextInputAction.done,
-                    // Shrink for long sums so they stay on screen.
-                    style: AppType.serif(_amountCtrl.text.length > 9 ? 36 : 52, color: amtColor),
-                    cursorColor: amtColor,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
-                      hintText: '0',
-                      hintStyle: AppType.serif(52, color: AppColors.textTertiary),
+                Text('$signPrefix${MoneyFormatter.ledgerSymbol}', style: AppType.serif(52, color: amtColor)),
+                Flexible(
+                  child: IntrinsicWidth(
+                    child: TextField(
+                      controller: _amountCtrl,
+                      focusNode: _amountFocus,
+                      autofocus: !_seeded,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [AmountInputFormatter(maxIntDigits: _maxIntDigits)],
+                      textInputAction: TextInputAction.done,
+                      // Shrink for long sums so they stay on screen.
+                      style: AppType.serif(_amountCtrl.text.length > 9 ? 36 : 52, color: amtColor),
+                      cursorColor: amtColor,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                        hintText: '0',
+                        hintStyle: AppType.serif(52, color: AppColors.textTertiary),
+                      ),
                     ),
                   ),
                 ),
@@ -670,9 +708,15 @@ class _AddTransactionScreenState extends ConsumerState<AddTransactionScreen> {
                     ),
                     _NavRow(
                       label: _isDestinationKind ? 'To' : 'From',
-                      value: _subLabel(repo, _sourceSubId),
+                      value: _sourceSubId == null && _accountOptional(repo)
+                          ? 'No account yet · add one'
+                          : _subLabel(repo, _sourceSubId),
                       error: _sourceError,
-                      onTap: () => _pickAccount(repo, isDest: false),
+                      // With no accounts the picker would be empty: open the
+                      // add-account flow, which returns here when saved.
+                      onTap: () => repo.accounts.isEmpty
+                          ? context.push('/onboarding')
+                          : _pickAccount(repo, isDest: false),
                     ),
                     if (_isTransfer)
                       _NavRow(

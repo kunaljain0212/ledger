@@ -79,10 +79,10 @@ void main() {
   group('Activity sorting', () {
     LedgerRepository repoWith(List<int> amounts) => InMemoryLedgerRepository(
           LedgerData(
-            accounts: const [
+            accounts: [
               Account(id: 'bank', name: 'Bank', type: AccountType.bank)
             ],
-            subAccounts: const [
+            subAccounts: [
               SubAccount(id: 'sav', accountId: 'bank', name: 'Savings')
             ],
             tags: const [],

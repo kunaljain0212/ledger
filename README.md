@@ -35,3 +35,11 @@ docs/          ROADMAP.md (screen inventory + phases), FIREBASE_SETUP.md
 
 See `docs/ROADMAP.md` for status and the phased plan, and
 `docs/FIREBASE_SETUP.md` to enable cloud sync.
+
+## MCP connections
+
+The Firebase backend includes an authenticated remote MCP server for account/tag
+and friend discovery, transaction search and creation/editing/deletion, shared
+expense creation, automatic unsettled-statement reconciliation, and Insights.
+See [MCP setup](docs/MCP_SETUP.md) for deployment, OAuth, supported operations,
+and connection instructions for Claude and other MCP clients.

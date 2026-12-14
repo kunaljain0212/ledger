@@ -10,12 +10,12 @@ import 'ledger_transaction.dart';
 /// rule the app reads and edits.
 @immutable
 class RecurringRule {
-  const RecurringRule({
+  RecurringRule({
     required this.id,
     required this.kind,
     required this.title,
     required this.amountMinor,
-    this.currency = 'INR',
+    String? currency,
     this.tagId,
     this.source,
     this.destination,
@@ -33,7 +33,7 @@ class RecurringRule {
     this.splitMethod,
     this.splitParticipants = const [],
     this.schemaVersion = 1,
-  });
+  }) : currency = currency ?? Money.ledgerCurrency;
 
   final String id;
   final TransactionKind kind;

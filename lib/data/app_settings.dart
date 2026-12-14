@@ -1,6 +1,50 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../core/money/money.dart';
+import '../core/money/money_formatter.dart';
+
+/// Ledger currencies the app can record in (ISO-4217, all with 2 decimals —
+/// amount entry assumes cents/paise). A ledger holds exactly one; there is no
+/// FX, so the choice is only changeable while the ledger has no money records.
+const List<(String code, String name)> kCurrencyOptions = [
+  ('INR', 'Indian rupee'),
+  ('USD', 'US dollar'),
+  ('EUR', 'Euro'),
+  ('GBP', 'British pound'),
+  ('AED', 'UAE dirham'),
+  ('SGD', 'Singapore dollar'),
+  ('CAD', 'Canadian dollar'),
+  ('AUD', 'Australian dollar'),
+];
+
+/// Normalises a stored currency value to a supported ISO code. Older builds
+/// stored the display string ('₹ INR'), so the last token is taken.
+String normalizeCurrency(String? raw) {
+  final code = (raw ?? '').trim().split(' ').last.toUpperCase();
+  return kCurrencyOptions.any((c) => c.$1 == code) ? code : 'INR';
+}
+
+/// Display label for a currency code, e.g. `₹ INR`.
+String currencyLabel(String code) {
+  final symbol = MoneyFormatter.symbol(code).trim();
+  return symbol == code ? code : '$symbol $code';
+}
+
+/// Best guess at a new user's currency from the device region; INR (the launch
+/// market) when the region is unknown or unsupported.
+String currencyForRegion(String? countryCode) => switch (countryCode?.toUpperCase()) {
+      'US' => 'USD',
+      'GB' => 'GBP',
+      'AE' => 'AED',
+      'SG' => 'SGD',
+      'CA' => 'CAD',
+      'AU' => 'AUD',
+      'DE' || 'FR' || 'ES' || 'IT' || 'NL' || 'IE' || 'BE' || 'AT' || 'PT' ||
+      'FI' || 'GR' => 'EUR',
+      _ => 'INR',
+    };
+
 /// The selectable date-format options (stored verbatim as example strings so
 /// the settings UI round-trips them directly).
 const List<String> kDateFormatOptions = [
@@ -46,7 +90,7 @@ Duration lockAfterDuration(String option) => switch (option) {
 /// them yet beyond display, but each choice survives restarts and syncs.
 class AppSettings {
   const AppSettings({
-    this.currency = '₹ INR',
+    this.currency = 'INR',
     this.dateFormat = '26 Jul 2026',
     this.startOfWeek = 'Monday',
     this.financialMonthStart = '1st',
@@ -54,6 +98,7 @@ class AppSettings {
     this.lockAfter = 'Immediately',
   });
 
+  /// ISO-4217 ledger currency (see [kCurrencyOptions]).
   final String currency;
   final String dateFormat;
   final String startOfWeek;
@@ -93,7 +138,7 @@ class AppSettings {
     const d = AppSettings();
     if (s == null) return d;
     return AppSettings(
-      currency: s['currency'] as String? ?? d.currency,
+      currency: normalizeCurrency(s['currency'] as String?),
       dateFormat: s['dateFormat'] as String? ?? d.dateFormat,
       startOfWeek: s['startOfWeek'] as String? ?? d.startOfWeek,
       financialMonthStart: s['financialMonthStart'] as String? ?? d.financialMonthStart,
@@ -128,7 +173,17 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   Future<void> Function(AppSettings)? persist;
 
   @override
-  AppSettings build() => const AppSettings();
+  AppSettings build() {
+    Money.ledgerCurrency = const AppSettings().currency;
+    return const AppSettings();
+  }
+
+  @override
+  set state(AppSettings value) {
+    // Money's default currency follows the ledger setting.
+    Money.ledgerCurrency = value.currency;
+    super.state = value;
+  }
 
   /// Applies a change locally and persists it (fire-and-forget).
   void update(AppSettings settings) {

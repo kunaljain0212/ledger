@@ -323,6 +323,15 @@ class TransactionDetailScreen extends ConsumerWidget {
                             height: 1.45, color: AppColors.textSecondary),
                       ),
                       const SizedBox(height: 11),
+                    ] else if (!shared &&
+                        TransactionWriter.balanceDeltas(txn).isEmpty) ...[
+                      Text(
+                        'Not linked to an account, so no balance changed. It '
+                        'still counts in your income and spending.',
+                        style: AppType.sans(11.5,
+                            height: 1.45, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 11),
                     ],
                     for (final entry in TransactionWriter.balanceDeltas(
                       txn,
@@ -521,7 +530,7 @@ class TransactionDetailScreen extends ConsumerWidget {
                                   context,
                                   title: 'Delete this transaction?',
                                   body:
-                                      'This reverses its effect on $acctLabel exactly once. '
+                                      '${TransactionWriter.balanceDeltas(txn).isEmpty ? '' : 'This reverses its effect on $acctLabel exactly once. '}'
                                       '${tag?.name != null ? 'The ${tag!.name} total changes and ' : ''}'
                                       'spending analytics update.',
                                   confirmLabel: 'Delete',

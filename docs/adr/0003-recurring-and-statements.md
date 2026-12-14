@@ -21,10 +21,20 @@ closed and is single-writer across devices.
   rule anchored on day 29–31 falls back to the last valid day of shorter months
   (28/29 Feb, 30 Apr…), never rolling into the next month.
 - **Statements** (`generateStatements`, daily 02:00): on a card's statement day,
-  freeze the cycle into an immutable `cardStatements/<cardId>_<periodStart>` doc
+  generate the cycle in `cardStatements/<cardId>_<periodStart>`
   (duplicate-guarded), tag included transactions with `statementId` so later
   edits are refused, and set status `due`. `markOverdueStatements` (03:00)
   derives `overdue` from the due date; a missing due date never becomes overdue.
+- **Late entries in the app or MCP:** purchases/refunds dated inside an existing unpaid
+  or partially paid cycle update its amount and membership atomically with the
+  transaction and card balance. Preserve opening balances, payments and due
+  dates. A fully paid or explicitly marked-paid statement stays closed; an
+  empty cycle with no payment can still receive its first charge. App open and
+  resume repair previously missed entries using complete cycle queries. The
+  statement detail reads its membership independently of Activity pagination.
+  MCP writes reconcile on the backend, so the app need not be open. Shared card
+  bills contribute the full charge to the statement and only the payer's own
+  share to spending analytics.
 
 ## Consequences
 - Correct when offline/closed; retry-safe (idempotent).

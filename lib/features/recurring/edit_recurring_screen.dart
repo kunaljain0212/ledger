@@ -144,7 +144,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
   /// disappears the moment its field is fixed.
   Map<String, String> _errors(Connection? conn, bool splitOk) {
     final e = <String, String>{};
-    if (_amountRupees <= 0) e['amount'] = 'Enter an amount above ₹0.';
+    if (_amountRupees <= 0) e['amount'] = 'Enter an amount above ${MoneyFormatter.ledgerSymbol}0.';
     if (_sourceSubId == null) {
       e['source'] = _isIncome ? 'Choose where the money lands.' : 'Choose an account.';
     }
@@ -161,7 +161,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
       } else if (!splitOk) {
         e['split'] = _splitMethod == SplitMethod.exact
             ? 'Exact shares must add up to the amount.'
-            : 'Everyone included needs a share above ₹0.';
+            : 'Everyone included needs a share above ${MoneyFormatter.ledgerSymbol}0.';
       }
     }
     return e;
@@ -481,7 +481,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
                     cursorColor: AppColors.green,
                     decoration: InputDecoration(
                         isDense: true, border: InputBorder.none,
-                        prefixText: '₹ ',
+                        prefixText: '${MoneyFormatter.ledgerSymbol} ',
                         hintText: '0',
                         hintStyle: AppType.sans(13.5, color: AppColors.textQuaternary)),
                   )),
@@ -762,7 +762,7 @@ class _EditRecurringScreenState extends ConsumerState<EditRecurringScreen> {
               cursorColor: AppColors.green,
               decoration: InputDecoration(
                 isDense: true,
-                prefixText: '₹',
+                prefixText: MoneyFormatter.ledgerSymbol,
                 border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(9),
                     borderSide: const BorderSide(color: AppColors.hairline)),

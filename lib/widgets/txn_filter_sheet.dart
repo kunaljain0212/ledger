@@ -358,12 +358,12 @@ class _FilterSheetState extends State<_FilterSheet> {
                           Row(children: [
                             Expanded(
                                 child: _AmountField(
-                                    label: 'Min amount (₹)',
+                                    label: 'Min amount (${MoneyFormatter.ledgerSymbol})',
                                     controller: _minCtrl)),
                             const SizedBox(width: 8),
                             Expanded(
                                 child: _AmountField(
-                                    label: 'Max amount (₹)',
+                                    label: 'Max amount (${MoneyFormatter.ledgerSymbol})',
                                     controller: _maxCtrl)),
                           ]),
                         if (has(FilterField.flags)) ...[

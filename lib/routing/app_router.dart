@@ -15,7 +15,11 @@ import '../features/friends/friend_detail_screen.dart';
 import '../features/friends/friends_screen.dart';
 import '../features/more/edge_cases_screen.dart';
 import '../features/more/more_screen.dart';
+import '../features/onboarding/onboarding_gate.dart';
 import '../features/onboarding/onboarding_screen.dart';
+import '../features/onboarding/setup_screen.dart';
+import '../features/onboarding/sign_in_screen.dart';
+import '../features/onboarding/welcome_screen.dart';
 import '../features/recurring/edit_recurring_screen.dart';
 import '../features/recurring/recurring_screen.dart';
 import '../domain/models/recurring_rule.dart';
@@ -38,10 +42,16 @@ import '../features/transactions/voice_capture_screen.dart';
 /// screenshots (e.g. `START=/more` lands on More).
 const _startOverride = String.fromEnvironment('START', defaultValue: '/');
 
-/// Builds the app router.
-GoRouter buildRouter() {
+/// Builds the app router. [stage] reports the onboarding gate (see
+/// [onboardingRedirect]); [refresh] fires when it changes. The debug START
+/// override bypasses the gate.
+GoRouter buildRouter({OnboardingStage Function()? stage, Listenable? refresh}) {
   return GoRouter(
     initialLocation: _startOverride,
+    refreshListenable: refresh,
+    redirect: (context, state) => stage == null || _startOverride != '/'
+        ? null
+        : onboardingRedirect(stage(), state.matchedLocation),
     // OAuth redirects (Google sign-in web flow) re-enter the app as deep links
     // with an external scheme (com.googleusercontent.apps.… / app-1-…). They
     // are consumed by the Firebase Auth SDK, but the platform also forwards
@@ -53,6 +63,16 @@ GoRouter buildRouter() {
     },
     routes: [
       GoRoute(path: '/', builder: (context, state) => const AppShell()),
+
+      // Onboarding: welcome → sign in → setup (currency). Gated by redirect.
+      GoRoute(path: '/splash', builder: (context, state) => const SplashScreen()),
+      GoRoute(path: '/welcome', builder: (context, state) => const WelcomeScreen()),
+      GoRoute(
+        path: '/sign-in',
+        builder: (context, state) =>
+            SignInScreen(createAccount: state.extra as bool? ?? true),
+      ),
+      GoRoute(path: '/setup', builder: (context, state) => const SetupScreen()),
       GoRoute(
         path: '/account',
         builder: (context, state) => const AccountScreen(),
@@ -148,7 +168,10 @@ GoRouter buildRouter() {
       GoRoute(path: '/states', builder: (context, state) => const EdgeCasesScreen()),
       GoRoute(
         path: '/onboarding',
-        builder: (context, state) => OnboardingScreen(onDone: () => context.go('/')),
+        // Opened from setup (no stack) it lands on Home; opened from Accounts or
+        // the Add screen it returns there.
+        builder: (context, state) => OnboardingScreen(
+            onDone: () => context.canPop() ? context.pop() : context.go('/')),
       ),
     ],
   );

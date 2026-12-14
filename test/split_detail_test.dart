@@ -89,10 +89,10 @@ Future<void> _pump(
   addTearDown(tester.view.reset);
 
   final repo = InMemoryLedgerRepository(LedgerData(
-    accounts: const [
+    accounts: [
       Account(id: 'hdfc', name: 'HDFC', type: AccountType.bank)
     ],
-    subAccounts: const [
+    subAccounts: [
       SubAccount(
           id: 'sav', accountId: 'hdfc', name: 'Savings', currentBalanceMinor: 500000)
     ],

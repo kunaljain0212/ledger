@@ -1,8 +1,10 @@
+import '../../core/money/money.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../domain/enums.dart';
 import '../../domain/models/ledger_transaction.dart';
 import 'firestore_refs.dart';
+import 'statement_reconciler.dart';
 
 /// Writes transactions and applies their balance effects **atomically** — the
 /// ledger row and the affected sub-account balances are committed in one
@@ -22,6 +24,8 @@ class TransactionWriter {
 
   Future<void> create(LedgerTransaction txn) async {
     _validate(txn);
+    final statements = StatementReconciler(_db, refs);
+    final candidates = await statements.candidatesFor(txn);
     await _db.runTransaction((tx) async {
       final txnRef = refs.transactions.doc(txn.id);
 
@@ -30,6 +34,11 @@ class TransactionWriter {
       // — otherwise the balance deltas would be applied twice.
       final existing = await tx.get(txnRef);
       if (existing.exists) return;
+
+      final statement = await statements.prepareMutation(
+        tx, next: txn, candidateIds: candidates.ids,
+        cashbackTagIds: candidates.cashbackTagIds,
+      );
 
       // Compute per-sub-account deltas.
       final deltas = _deltas(txn);
@@ -58,9 +67,11 @@ class TransactionWriter {
 
       tx.set(txnRef, {
         ...txn.toMap(),
+        'statementId': statement.statementId,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      statement.apply(tx);
     });
   }
 
@@ -77,6 +88,8 @@ class TransactionWriter {
       throw ArgumentError('update must preserve the transaction id');
     }
     _validate(updated);
+    final statements = StatementReconciler(_db, refs);
+    final candidates = await statements.candidatesFor(updated);
     await _db.runTransaction((tx) async {
       // Reverse the effects the ledger actually recorded, not what the caller
       // remembers: read the stored document inside the transaction so a stale
@@ -91,6 +104,10 @@ class TransactionWriter {
       if (stored.deleted) {
         throw StateError('transaction ${updated.id} is deleted');
       }
+      final statement = await statements.prepareMutation(
+        tx, previous: stored, next: updated, candidateIds: candidates.ids,
+        cashbackTagIds: candidates.cashbackTagIds,
+      );
       final net = updateNetDeltas(stored, updated);
 
       // Firestore requires all reads before any writes.
@@ -112,8 +129,10 @@ class TransactionWriter {
 
       tx.update(refs.transactions.doc(updated.id), {
         ...updated.toMap(),
+        'statementId': statement.statementId,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      statement.apply(tx);
     });
   }
 
@@ -147,12 +166,21 @@ class TransactionWriter {
       // Reverse the effects the ledger actually recorded, not the caller's
       // possibly-stale copy.
       final stored = LedgerTransaction.fromMap(txn.id, data);
+      final statement = await StatementReconciler(_db, refs)
+          .prepareMutation(tx, previous: stored);
       final deltas = _deltas(stored);
+      final current = <AccountRef, DocumentSnapshot<Map<String, dynamic>>>{};
       for (final entry in deltas.entries) {
         final ref = refs
             .subAccounts(entry.key.accountId)
             .doc(entry.key.subAccountId);
-        final snap = await tx.get(ref);
+        current[entry.key] = await tx.get(ref);
+      }
+      for (final entry in deltas.entries) {
+        final ref = refs
+            .subAccounts(entry.key.accountId)
+            .doc(entry.key.subAccountId);
+        final snap = current[entry.key]!;
         final prev =
             (snap.data()?['currentBalanceMinor'] as num?)?.toInt() ?? 0;
         tx.update(ref, {
@@ -165,6 +193,7 @@ class TransactionWriter {
         'deleted': true,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      statement.apply(tx);
     });
   }
 
@@ -215,7 +244,7 @@ class TransactionWriter {
             'kind': positive ? 'income' : 'expense',
             'title': positive ? 'Balance increase' : 'Balance decrease',
             'amountMinor': diff.abs(),
-            'currency': 'INR',
+            'currency': Money.ledgerCurrency,
             'date': (effectiveDate ?? DateTime.now()).toIso8601String(),
             if (positive)
               'destination': subAccount.toMap()
@@ -292,17 +321,12 @@ class TransactionWriter {
       throw ArgumentError('amount must be a positive magnitude');
     }
     switch (txn.kind) {
+      // Expense and income may be account-less: a shared-expense
+      // participant's own share, or an entry recorded before the user has
+      // added any account. They count in analytics but move no balance.
       case TransactionKind.expense:
-        // A shared-expense participant's own share is an account-less spend
-        // record (no cash moved on their side); only a personal expense needs
-        // a source account.
-        if (txn.source == null && txn.sharedExpenseId == null) {
-          throw ArgumentError('expense requires a source');
-        }
       case TransactionKind.income:
-        if (txn.destination == null) {
-          throw ArgumentError('income requires a destination');
-        }
+        break;
       case TransactionKind.transfer:
         if (txn.source == null || txn.destination == null) {
           throw ArgumentError('transfer requires source and destination');

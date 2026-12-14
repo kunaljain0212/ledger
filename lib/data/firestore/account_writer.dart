@@ -25,6 +25,7 @@ class AccountWriter {
       id: subRef.id,
       accountId: acctRef.id,
       name: subName,
+      currency: account.currency,
       openingBalanceMinor: openingBalanceMinor,
       currentBalanceMinor: openingBalanceMinor,
     );
@@ -74,7 +75,7 @@ class AccountWriter {
     String accountId, {
     required String name,
     int openingBalanceMinor = 0,
-    String currency = 'INR',
+    String? currency,
   }) async {
     final ref = _userAccounts.doc(accountId).collection('subAccounts').doc();
     final sub = SubAccount(

@@ -10,6 +10,9 @@ abstract final class MoneyFormatter {
   /// Mask shown when hidden-balance mode is on.
   static const String hiddenMask = '••••••';
 
+  /// Symbol of the ledger currency, for amount-entry prefixes and labels.
+  static String get ledgerSymbol => symbol(Money.ledgerCurrency).trim();
+
   static String symbol(String currency) {
     switch (currency) {
       case 'INR':
@@ -20,6 +23,12 @@ abstract final class MoneyFormatter {
         return '€';
       case 'GBP':
         return '£';
+      case 'SGD':
+        return r'S$';
+      case 'CAD':
+        return r'CA$';
+      case 'AUD':
+        return r'A$';
       default:
         return '$currency ';
     }
